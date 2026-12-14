@@ -1,0 +1,102 @@
+name: lint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Vendor-name guard
+        run: |
+          # Constructed at runtime so this workflow does not contain the literal string.
+          # CHANGELOG.md and CLAUDE.md are excluded, as in the sibling plugins.
+          # The runtime extension headers under src/thirdparty/openxr/ must match
+          # upstream byte-for-byte (the abi-guard job enforces it), so they are
+          # excluded too.
+          FORBIDDEN="le""ia"
+          if grep -rniI --exclude-dir=.git --exclude-dir=openxr --exclude-dir=godot-cpp --exclude=CHANGELOG.md --exclude=CLAUDE.md "$FORBIDDEN" .; then
+            echo "::error::Forbidden vendor name found in tracked files."
+            exit 1
+          fi
+
+      - name: displayxr.gdextension parses
+        run: |
+          python3 -c "import configparser; c = configparser.ConfigParser(); c.read('project/addons/displayxr/displayxr.gdextension'); assert c.has_option('configuration', 'entry_symbol'), 'no entry_symbol'"
+
+      - name: Workflow YAML is valid
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 -c "import yaml, glob; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]"
+
+  abi-guard:
+    # The DisplayXR OpenXR extension headers under src/thirdparty/openxr/ are
+    # vendored VERBATIM from DisplayXR/displayxr-runtime at the commit pinned in
+    # .displayxr-runtime-abi. This job fails if a vendored copy no longer
+    # matches the pinned runtime, so drift is a red check, not a mystery.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Vendored OpenXR extension headers match the pinned runtime
+        run: |
+          set -uo pipefail
+          PIN=$(grep -vE '^\s*#|^\s*$' .displayxr-runtime-abi | head -n1 | tr -d '[:space:]')
+          if [ -z "$PIN" ]; then
+            echo "::error file=.displayxr-runtime-abi::No runtime SHA found (expected a 40-char commit SHA on its own line)."
+            exit 1
+          fi
+          echo "Pinned displayxr-runtime ABI ref: $PIN"
+          BASE="https://raw.githubusercontent.com/DisplayXR/displayxr-runtime/$PIN/src/external/openxr_includes/openxr"
+          VEND="src/thirdparty/openxr"
+          HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h"
+          rc=0
+          for h in $HEADERS; do
+            if ! curl -fsSL "$BASE/$h" -o "/tmp/$h"; then
+              echo "::error::Failed to fetch $h from displayxr-runtime@$PIN: bad SHA in .displayxr-runtime-abi, or the header moved upstream."
+              rc=1; continue
+            fi
+            if diff --strip-trailing-cr -u "/tmp/$h" "$VEND/$h"; then
+              echo "ok: $h matches displayxr-runtime@$PIN"
+            else
+              echo "::error file=$VEND/$h::Vendored header has drifted from displayxr-runtime@$PIN. Re-copy it from the runtime at the pinned SHA, or bump .displayxr-runtime-abi to adopt new protocol."
+              rc=1
+            fi
+          done
+          exit $rc
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SCons
+        run: python -m pip install --quiet scons
+
+      - name: Build (debug and release)
+        run: |
+          python -m SCons target=template_debug -j4
+          python -m SCons target=template_release -j4
+
+      - name: Upload the addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: displayxr-godot-addon
+          path: |
+            project/addons/displayxr/displayxr.gdextension
+            project/addons/displayxr/bin/*.dll

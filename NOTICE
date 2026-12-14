@@ -1,0 +1,10 @@
+DisplayXR Godot Plugin
+Copyright (c) 2026 The DisplayXR Project and its contributors
+
+This product includes software developed by the DisplayXR project contributors.
+It is licensed under the Apache License, Version 2.0; see the LICENSE file for
+the full text.
+
+This product includes the OpenXR headers (src/thirdparty/openxr/openxr.h and
+openxr_platform_defines.h), Copyright (c) 2017-2025 The Khronos Group Inc.,
+licensed under the Apache License, Version 2.0 OR MIT.

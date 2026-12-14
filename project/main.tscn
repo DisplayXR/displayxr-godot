@@ -1,0 +1,111 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+
+[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+tonemap_mode = 2
+
+[sub_resource type="PlaneMesh" id="floor_mesh"]
+size = Vector2(20, 20)
+
+[sub_resource type="StandardMaterial3D" id="floor_mat"]
+albedo_color = Color(0.36, 0.38, 0.42, 1)
+
+[sub_resource type="BoxMesh" id="box"]
+size = Vector3(0.35, 0.35, 0.35)
+
+[sub_resource type="BoxMesh" id="pillar"]
+size = Vector3(0.25, 1.6, 0.25)
+
+[sub_resource type="SphereMesh" id="sphere"]
+radius = 0.18
+height = 0.36
+
+[sub_resource type="TorusMesh" id="torus"]
+inner_radius = 0.16
+outer_radius = 0.32
+
+[sub_resource type="StandardMaterial3D" id="red"]
+albedo_color = Color(0.86, 0.22, 0.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="green"]
+albedo_color = Color(0.25, 0.75, 0.35, 1)
+metallic = 0.3
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="blue"]
+albedo_color = Color(0.22, 0.42, 0.9, 1)
+
+[sub_resource type="StandardMaterial3D" id="yellow"]
+albedo_color = Color(0.95, 0.8, 0.25, 1)
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.5, 0)
+shadow_enabled = true
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("floor_mesh")
+surface_material_override/0 = SubResource("floor_mat")
+
+[node name="XROrigin3D" type="XROrigin3D" parent="."]
+
+[node name="DisplayXRCamera" type="DisplayXRCamera" parent="XROrigin3D"]
+position = Vector3(0, 1, 2)
+current = true
+convergence_distance = 2.0
+vertical_fov = 50.0
+
+[node name="Spinner" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1, 0)
+mesh = SubResource("torus")
+surface_material_override/0 = SubResource("green")
+
+[node name="NearBox" type="MeshInstance3D" parent="."]
+position = Vector3(-0.45, 0.85, 1.1)
+rotation = Vector3(0.3, 0.6, 0)
+mesh = SubResource("box")
+surface_material_override/0 = SubResource("red")
+
+[node name="NearSphere" type="MeshInstance3D" parent="."]
+position = Vector3(0.45, 1.15, 0.9)
+mesh = SubResource("sphere")
+surface_material_override/0 = SubResource("yellow")
+
+[node name="FarBox" type="MeshInstance3D" parent="."]
+position = Vector3(0.9, 1.2, -1.5)
+rotation = Vector3(0, 0.8, 0)
+mesh = SubResource("box")
+surface_material_override/0 = SubResource("blue")
+
+[node name="Pillar1" type="MeshInstance3D" parent="."]
+position = Vector3(-1.2, 0.8, -1)
+mesh = SubResource("pillar")
+surface_material_override/0 = SubResource("blue")
+
+[node name="Pillar2" type="MeshInstance3D" parent="."]
+position = Vector3(1.2, 0.8, -2.5)
+mesh = SubResource("pillar")
+surface_material_override/0 = SubResource("red")
+
+[node name="Pillar3" type="MeshInstance3D" parent="."]
+position = Vector3(-1.2, 0.8, -4)
+mesh = SubResource("pillar")
+surface_material_override/0 = SubResource("yellow")
+
+[node name="Pillar4" type="MeshInstance3D" parent="."]
+position = Vector3(1.2, 0.8, -5.5)
+mesh = SubResource("pillar")
+surface_material_override/0 = SubResource("green")

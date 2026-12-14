@@ -1,0 +1,19 @@
+# Runtime OpenXR wire-protocol ABI pin.
+#
+# The DisplayXR OpenXR extension headers vendored under
+#   src/thirdparty/openxr/XR_DXR_*.h
+# are copied VERBATIM from DisplayXR/displayxr-runtime
+# (src/external/openxr_includes/openxr/) at the commit below. The `abi-guard`
+# CI job (.github/workflows/lint.yml) fetches those headers at this ref and
+# fails the build if the vendored copies have drifted.
+#
+# To adopt new runtime protocol: set this SHA to the new runtime commit, re-copy
+# every XR_DXR_*.h header listed in the abi-guard job from displayxr-runtime at
+# that SHA into src/thirdparty/openxr/, and rebuild. Keep this as a full
+# 40-char commit SHA (immutable), not a branch name.
+#
+# The plugin is a downstream consumer of the wire protocol, released on its own
+# cadence. This file is the only coupling between the two repos.
+
+# display_info spec 28, view_rig spec 5, win32_window_binding spec 9.
+76caf217ef50bb8d656e2fe04e1fdadf505b57c6
