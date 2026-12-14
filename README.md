@@ -13,6 +13,7 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 - [Building](#building)
 - [Adding the plugin to a project](#adding-the-plugin-to-a-project)
 - [Scene setup](#scene-setup)
+- [Project check](#project-check)
 - [Script API](#script-api)
 - [Hands and controllers](#hands-and-controllers)
 - [Project settings](#project-settings)
@@ -53,6 +54,8 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
   `.displayxr.json` file and icons the DisplayXR shell lists apps by.
 - **Editor gizmos** for the convergence plane and the virtual display, and
   configuration warnings on the rig nodes.
+- **Editor tools**: a menu that adds a ready-made rig, node icons, and a
+  project check that lists what the project needs and fixes the settings.
 - **Falls back to 2D** when there is no runtime, no display, or an unsupported
   renderer. The rig node then renders as a normal camera.
 
@@ -123,6 +126,20 @@ Main (Node3D)
 └── XROrigin3D
     └── DisplayXRCamera
 ```
+
+### Adding a rig from the editor
+
+The 3D editor's toolbar has a **DisplayXR** menu, and the Scene dock's
+right-click menu has the same items:
+
+- **Add Camera-Centric Rig**: an `XROrigin3D` with a `DisplayXRCamera`.
+- **Add Display-Centric Rig**: an `XROrigin3D` with a `DisplayXRDisplay`.
+
+The rig goes under the selected node (the scene root if nothing is selected)
+and is selected afterwards. On an `XROrigin3D`, or on a camera under one, only
+the rig node is added, next to the others. Every rig property keeps its
+default, as with the Unity plugin's rig menu items. With no scene open, the
+`XROrigin3D` becomes the root of a new scene. **Edit > Undo** removes the rig.
 
 ### DisplayXRCamera (camera-centric)
 
@@ -246,6 +263,40 @@ plane that sits on the display surface. `DisplayXRDisplay` shows the virtual
 display (orange) and the frustum from the nominal viewer position. The editor
 does not run DisplayXR, so it draws them for a 16:9 display, 0.194 m tall,
 viewed from 0.6 m.
+
+## Project check
+
+**Project > Tools > DisplayXR Project Check** (also in the 3D editor's
+**DisplayXR** menu) lists what DisplayXR needs from the project, one rule a
+row, worst first: error, warning, note, passed, and greyed out where a rule
+does not apply to the project's path. Hover a row for why the rule exists.
+Where the fix is a setting change, **Fix** makes it and saves the project
+settings at once; **Edit > Undo** puts the old value back. The dialog never
+changes anything by itself.
+
+| Rule | Fails when |
+|---|---|
+| XR shaders | *XR > Shaders > Enabled* is off. |
+| Renderer | Compatibility with *XR > OpenXR > Enabled* off (Fix turns the OpenXR module on). |
+| Rendering driver on Windows | The plugin's own session with a driver other than `d3d12`. |
+| OpenGL driver on Windows | Compatibility on the OpenXR module with `opengl3_angle`: Godot's OpenXR module does not run on ANGLE. |
+| OpenXR view configuration | Not *Stereo* (OpenXR module). |
+| OpenXR form factor | Not *Head Mounted* (OpenXR module). |
+| OpenXR startup alert | On (OpenXR module): without the runtime the game shows an error box before it falls back to 2D. |
+| Render thread | *Rendering > Driver > Thread Model* is *Separate*. |
+| Low processor mode | On: Godot then draws only when the scene changes. |
+| V-Sync while DisplayXR runs | `displayxr/rendering/disable_vsync` off while Godot's V-Sync is on. |
+| Game window on the 3D display | `displayxr/window/move_to_display` or `fullscreen_on_display` off (a note). |
+| Per-monitor DPI awareness | `displayxr/window/per_monitor_dpi_aware` off. |
+| Rig in the main scene | The main scene has no rig node, a rig node outside an `XROrigin3D`, or only rigs with `auto_start` off. Fix opens the main scene and adds a camera-centric rig; save the scene to keep it. |
+| Physics object picking | Off (a note: `CollisionObject3D` mouse events need it). |
+| Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux or Android when the project has an export preset for them. |
+| Linux and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
+| App manifest ID | `displayxr/app_manifest/id` is not a valid id. |
+| DisplayXR runtime on this machine | The active OpenXR runtime is not DisplayXR (a note; **Open** goes to the runtime's download page). |
+
+A Windows export logs every failing error of the check as a warning, and
+exports anyway.
 
 ## Script API
 
@@ -428,6 +479,7 @@ The values come from *Project Settings > DisplayXR > App Manifest*:
 | Setting | Default | Meaning |
 |---|---|---|
 | `write_on_export` | on | Write the manifest and icons on a Windows export. |
+| `register_on_export` | off | Also register the export with DisplayXR (below). |
 | `name` | the project name | Shown in the shell (1–64 characters). |
 | `id` | from the project name | Lowercase letters, digits and `-`, up to 32 characters. |
 | `category` | `app` | `app`, `demo`, `tool`, `test`, or your own. |
@@ -436,6 +488,31 @@ The values come from *Project Settings > DisplayXR > App Manifest*:
 | `icon` | the project icon | PNG, JPEG, WebP or SVG. |
 | `icon_3d` | none | A stereo icon (needs `icon`). |
 | `icon_3d_layout` | `sbs-lr` | `sbs-lr`, `sbs-rl`, `tb` or `bt`. |
+
+### Registering the export
+
+With `register_on_export` on, a Windows export also writes a registered
+manifest, as the Unity plugin's *Register with DisplayXR* does, so the shell
+lists the export wherever it lives (not only under *Program Files*):
+
+- `%LOCALAPPDATA%\DisplayXR\apps\<Name>.displayxr.json`: the same fields
+  plus `exe_path`, the exported executable;
+- `<Name>.png` and `<Name>_sbs.png` next to it.
+
+`<Name>` is the manifest name with every character other than `A-Z`, `a-z`,
+`0-9`, `.`, `_` and `-` replaced by `_` (the shell's own rule). The file name
+comes from the app name only, so a file that is already there may belong to
+another app:
+
+- it points at this executable (a new export to the same place): refreshed;
+- its executable no longer exists, or it cannot be read: replaced, with a log
+  line;
+- it points at another executable that exists: left unchanged, with a
+  warning. Delete that file, or give the app another name, to register this
+  export instead.
+
+Icons whose content did not change are not rewritten, since the shell keeps
+the icons of the apps it lists open.
 
 ## Project settings
 

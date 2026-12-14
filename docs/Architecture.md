@@ -33,7 +33,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/displayxr_auto_convergence.*`, `src/dxr_auto_convergence_math.*` | `DisplayXRAutoConvergence`. | Unity: `DisplayXRAutoConvergence` |
 | `src/dxr_input.*` | Own session only: hand tracking (`XR_EXT_hand_tracking`, the rig chained on the joint locate) and controllers (the `displayxr_input` action set: `khr/simple_controller`, and the MX Ink stylus with `XR_LOGITECH_mx_ink_stylus_interaction`). | `DisplayXRControllers`, `DisplayXRHandTracking` |
 | `src/displayxr_input.*` | Own session only: publishes them as Godot trackers (`left_hand` / `right_hand`, `/user/hand_tracker/left` / `right`), placed by the rig node's transform under its `XROrigin3D`; haptics. | `DisplayXRInputDevice` (DisplayXRInput module) |
-| `src/displayxr_editor.*` | Editor only: the app manifest written on export, and the rig gizmos. | `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
+| `src/displayxr_editor*.*` | Editor only: the app manifest written (and optionally registered) on export, the rig gizmos, the add-rig menu, the project check. | `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
 | `src/dxr_platform.*` | Windows helpers: the monitor under a desktop point, pointing the runtime at Godot's GPU, the thread model check, the pictures folder. | — |
 | `src/dxr_settings.*` | Project settings helpers. | — |
 | `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-runtime. | `Native/openxr` |
@@ -133,17 +133,32 @@ is accepted, as the Unity plugin does) follow the Unity plugin.
 
 ## Editor
 
-`displayxr_editor.*` is registered at the EDITOR level only, so none of it
-is in an exported game:
+`displayxr_editor*.*` is registered at the EDITOR level only, and left out
+of release builds, so none of it is in an exported game:
 
 - `DisplayXRExportPlugin` writes `<exe>.displayxr.json` (the DisplayXR app
   manifest, schema 1) and the icons next to a Windows `.exe` export, from the
   *DisplayXR > App Manifest* settings, falling back to the project's name,
   description and icon. Images are converted to PNG; SVG icons are drawn at
-  512 px on the short side.
+  512 px on the short side. With *Register On Export* on it also writes the
+  registered manifest (with `exe_path`) and its icons to
+  `%LOCALAPPDATA%\DisplayXR\apps\<sanitized name>`, as the Unity plugin's
+  build step does, and leaves a file there alone when it points at another
+  executable that still exists. Icons are rewritten only when they changed:
+  the shell keeps them open.
 - `DisplayXRGizmoPlugin` draws the convergence plane of `DisplayXRCamera` and
   the virtual display and nominal-viewer frustum of `DisplayXRDisplay`, from
   the same numbers the rig uses (a default display in the editor).
+- `DisplayXREditorPlugin` adds the **DisplayXR** menu to the 3D editor's
+  toolbar and `DisplayXRSceneMenuPlugin` the same items to the Scene dock's
+  right-click menu: add an `XROrigin3D` with a rig node as one undo step.
+- `DisplayXRProjectCheck` (`displayxr_editor_check.*`) is the project check
+  dialog: rules that only read the project settings, the main scene and the
+  export presets, and fixes that set project settings through the editor's
+  undo history and save at once. `_export_begin` logs its failing errors.
+- Node icons are SVGs in `addons/displayxr/icons/`, named in the
+  `.gdextension`'s `[icons]` section; their imports scale with the editor
+  and follow the editor theme's colours.
 
 ## The plugin's own session
 

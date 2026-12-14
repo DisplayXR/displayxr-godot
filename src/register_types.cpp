@@ -11,6 +11,7 @@
 
 #ifdef DEBUG_ENABLED
 #include "displayxr_editor.h" // not in release builds (see SConstruct)
+#include "displayxr_editor_check.h"
 #include <godot_cpp/classes/editor_plugin_registration.hpp>
 #endif
 
@@ -78,6 +79,8 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 		case MODULE_INITIALIZATION_LEVEL_EDITOR:
 			GDREGISTER_INTERNAL_CLASS(DisplayXRExportPlugin);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRGizmoPlugin);
+			GDREGISTER_INTERNAL_CLASS(DisplayXRSceneMenuPlugin);
+			GDREGISTER_INTERNAL_CLASS(DisplayXRProjectCheck);
 			GDREGISTER_INTERNAL_CLASS(DisplayXREditorPlugin);
 			EditorPlugins::add_by_type<DisplayXREditorPlugin>();
 			DisplayXRExportPlugin::register_project_settings();

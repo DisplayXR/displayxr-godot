@@ -54,3 +54,14 @@ First version.
   stylus, published as Godot's `left_hand` / `right_hand` and
   `/user/hand_tracker/left` / `right` trackers, with haptics. Project settings
   `displayxr/input/hand_tracking` and `displayxr/input/controllers`.
+- Editor: a **DisplayXR** menu in the 3D editor's toolbar and Scene dock
+  right-click items that add a camera-centric or display-centric rig
+  (`XROrigin3D` with the rig node, one undo step); node icons for the rig
+  nodes and `DisplayXRWindowUI`; **Project > Tools > DisplayXR Project Check**,
+  rules ported from the Unity plugin's project validation with one-click,
+  undoable setting fixes (an export logs the failing errors).
+- *DisplayXR > App Manifest > Register On Export* (off by default): a Windows
+  export also writes `%LOCALAPPDATA%\DisplayXR\apps\<Name>.displayxr.json`
+  with `exe_path` and its icons, as the Unity plugin's *Register with
+  DisplayXR*. A file there that points at another existing executable is
+  left alone.
