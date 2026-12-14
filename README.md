@@ -635,8 +635,20 @@ convergence plane. Open it in Godot 4.8 and run it.
 | Up / Down | Convergence distance |
 | F1 | Print the display info and the viewer position |
 | F2 | Capture the atlas to `Pictures/DisplayXR` |
+| U | Show or hide a panel with a button over the 3D views (`DisplayXRWindowUI`) |
+| C | Depth-aware cursor on / off |
+| Z | Display zone on / off (the middle of the window) |
+| L | A flat 2D note in the bottom right corner (`DisplayXRLocal2D`) on / off |
+| H | Print the hand and controller trackers |
 | Esc | Quit |
 | Mouse | Hovering highlights an object; a click prints its name |
+
+`tests/` has the scenes the checks run: `smoke_test.tscn` (2D/3D switching,
+both rigs, atlas capture, the window UI, a click through stereo picking),
+`features_test.tscn` (depth cursor, display zone, Local2D) and
+`auto_convergence_test.tscn` (the sample with `DisplayXRAutoConvergence`; keys
+M, X, J, B, see the script). The first two quit with exit code 0 when every
+check passes.
 
 ## Running without a 3D display
 
