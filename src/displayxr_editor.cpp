@@ -401,6 +401,101 @@ void DisplayXRExportPlugin::_export_end() {
 }
 
 // ---------------------------------------------------------------------------
+// DisplayXRAndroidExportPlugin
+// ---------------------------------------------------------------------------
+
+String DisplayXRAndroidExportPlugin::_get_name() const {
+	return "DisplayXR Android";
+}
+
+bool DisplayXRAndroidExportPlugin::_supports_platform(const Ref<EditorExportPlatform> &p_platform) const {
+	return p_platform.is_valid() && p_platform->get_os_name() == "Android";
+}
+
+bool DisplayXRAndroidExportPlugin::exports_openxr() const {
+	constexpr int XR_MODE_OPENXR = 1; // xr_features/xr_mode: Regular, OpenXR
+	return (int)get_option("xr_features/xr_mode") == XR_MODE_OPENXR;
+}
+
+PackedStringArray DisplayXRAndroidExportPlugin::_get_android_dependencies(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
+	PackedStringArray dependencies;
+	if (exports_openxr()) {
+		dependencies.push_back(OPENXR_LOADER);
+		if (!find_client_library().is_empty()) {
+			dependencies.push_back(ANDROIDX_STARTUP);
+		}
+	}
+	return dependencies;
+}
+
+PackedStringArray DisplayXRAndroidExportPlugin::_get_android_libraries(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
+	PackedStringArray libraries;
+	if (exports_openxr()) {
+		const String client = find_client_library();
+		if (!client.is_empty()) {
+			libraries.push_back(client);
+		}
+	}
+	return libraries;
+}
+
+String DisplayXRAndroidExportPlugin::_get_android_manifest_element_contents(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
+	if (!exports_openxr()) {
+		return String();
+	}
+	// Android 11+ package visibility: the app sees the DisplayXR runtime (both
+	// of its packages) and its service only if it declares them. The OpenXR
+	// loader's own manifest adds the runtime broker and the OpenXR service.
+	return String("    <queries>\n") +
+			String("        <package android:name=\"org.freedesktop.monado.openxr_runtime.in_process\" />\n") +
+			String("        <package android:name=\"org.freedesktop.monado.openxr_runtime.out_of_process\" />\n") +
+			String("        <intent>\n") +
+			String("            <action android:name=\"org.freedesktop.monado.ipc.CONNECT\" />\n") +
+			String("        </intent>\n") +
+			String("    </queries>\n");
+}
+
+String DisplayXRAndroidExportPlugin::_get_android_manifest_application_element_contents(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const {
+	if (!exports_openxr()) {
+		return String();
+	}
+	// The runtime's service hosts the compositor and the display processor.
+	// In process they would run in the game, which needs the game to bind its
+	// own surface (XR_DXR_android_surface_binding) and to see the display
+	// vendor's packages; the runtime's guide puts such apps on the service.
+	return String("        <meta-data android:name=\"com.displayxr.force_ipc\" android:value=\"true\" />\n");
+}
+
+int DisplayXRAndroidExportPlugin::effective_min_sdk(const String &p_min_sdk) {
+	const String min_sdk = p_min_sdk.strip_edges();
+	if (!min_sdk.is_empty()) {
+		return (int)min_sdk.to_int();
+	}
+	const String method = dxr::get_setting("rendering/renderer/rendering_method.mobile", String("mobile"));
+	const String driver = dxr::get_setting("rendering/rendering_device/driver.android", String("vulkan"));
+	const bool vulkan = (method == "mobile" || method == "forward_plus") && driver == "vulkan";
+	return vulkan ? GODOT_VULKAN_MIN_SDK : GODOT_MIN_SDK;
+}
+
+String DisplayXRAndroidExportPlugin::find_client_library() {
+	const String folder = DisplayXREditorPlugin::get_addon_path("android");
+	if (!DirAccess::dir_exists_absolute(folder)) {
+		return String(); // the addon ships without it
+	}
+	const PackedStringArray files = DirAccess::get_files_at(folder);
+	String newest;
+	for (int64_t i = 0; i < files.size(); i++) {
+		const String &file = files[i];
+		// DisplayXR-Client-<version>.aar; version strings sort by naturalnocasecmp.
+		if (file.begins_with("DisplayXR-Client") && file.get_extension().to_lower() == "aar" &&
+				(newest.is_empty() || file.naturalnocasecmp_to(newest) > 0)) {
+			newest = file;
+		}
+	}
+	return newest.is_empty() ? String() : folder.path_join(newest);
+}
+
+// ---------------------------------------------------------------------------
 // DisplayXRGizmoPlugin
 // ---------------------------------------------------------------------------
 
@@ -612,6 +707,8 @@ Ref<Texture2D> DisplayXREditorPlugin::get_class_icon(const String &p_class) {
 void DisplayXREditorPlugin::_enter_tree() {
 	export_plugin.instantiate();
 	add_export_plugin(export_plugin);
+	android_export_plugin.instantiate();
+	add_export_plugin(android_export_plugin);
 	gizmo_plugin.instantiate();
 	add_node_3d_gizmo_plugin(gizmo_plugin);
 
@@ -653,6 +750,8 @@ void DisplayXREditorPlugin::_exit_tree() {
 	}
 	remove_export_plugin(export_plugin);
 	export_plugin.unref();
+	remove_export_plugin(android_export_plugin);
+	android_export_plugin.unref();
 	remove_node_3d_gizmo_plugin(gizmo_plugin);
 	gizmo_plugin.unref();
 }

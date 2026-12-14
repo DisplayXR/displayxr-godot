@@ -571,7 +571,7 @@ Finding check_libraries(const Context &p_context) {
 
 Finding check_other_platforms(const Context &p_context) {
 	Finding f = make("Linux, macOS and Android exports",
-			"Outside Windows, DisplayXR runs on Godot's OpenXR module only. The plugin's Android library is built for arm64-v8a only.");
+			"Outside Windows, DisplayXR runs on Godot's OpenXR module only. The plugin's Android library is built for arm64-v8a only. An Android export needs XR Mode set to OpenXR and a Gradle build: the plugin then adds the OpenXR loader and the manifest entries that let the game reach the DisplayXR runtime.");
 	const PackedStringArray linux = p_context.find_presets("Linux");
 	const PackedStringArray macos = p_context.find_presets("macOS");
 	const PackedStringArray android = p_context.find_presets("Android");
@@ -586,6 +586,8 @@ Finding check_other_platforms(const Context &p_context) {
 		status = DisplayXRProjectCheck::STATUS_WARNING;
 	}
 	const char *other_abis[] = { "armeabi-v7a", "x86", "x86_64" };
+	const bool client_library = !android.is_empty() && !DisplayXRAndroidExportPlugin::find_client_library().is_empty();
+	bool android_openxr = false; // an Android preset exports with XR Mode OpenXR
 	for (int64_t i = 0; i < android.size(); i++) {
 		const String options = android[i] + String(".options");
 		const String name = p_context.presets->get_value(android[i], "name", android[i]);
@@ -603,13 +605,51 @@ Finding check_other_platforms(const Context &p_context) {
 			problems.push_back(String("the Android preset '") + name + String("' also exports ") + String(", ").join(others) + String(", for which the plugin has no library"));
 			status = std::max(status, DisplayXRProjectCheck::STATUS_WARNING);
 		}
+		// XR Mode Regular exports with --xr-mode off: the game runs in 2D, which
+		// a project may want from a second preset.
+		if ((int)p_context.presets->get_value(options, "xr_features/xr_mode", 0) != 1) {
+			problems.push_back(String("the Android preset '") + name + String("' has XR Features > XR Mode set to Regular, so that export runs in 2D; set it to OpenXR for DisplayXR"));
+			status = std::max(status, DisplayXRProjectCheck::STATUS_WARNING);
+			continue;
+		}
+		android_openxr = true;
+		// Without a Gradle build Godot adds no dependency, so no OpenXR loader.
+		if (!(bool)p_context.presets->get_value(options, "gradle_build/use_gradle_build", false)) {
+			problems.push_back(String("the Android preset '") + name + String("' does not use a Gradle build, so the OpenXR loader cannot be added; turn on Gradle Build > Use Gradle Build"));
+			status = DisplayXRProjectCheck::STATUS_ERROR;
+		}
+		// An empty Min SDK is Godot's default, 29 only with Vulkan.
+		const String min_sdk = String(p_context.presets->get_value(options, "gradle_build/min_sdk", String())).strip_edges();
+		const int effective = DisplayXRAndroidExportPlugin::effective_min_sdk(min_sdk);
+		if (client_library && effective < DisplayXRAndroidExportPlugin::CLIENT_MIN_SDK) {
+			problems.push_back(String("the Android preset '") + name + String("' exports with Min SDK ") + itos(effective) +
+					(min_sdk.is_empty() ? String(" (Godot's default for this renderer)") : String()) +
+					String(", but the DisplayXR client library needs ") + itos(DisplayXRAndroidExportPlugin::CLIENT_MIN_SDK) +
+					String(" or higher; set Gradle Build > Min SDK"));
+			status = DisplayXRProjectCheck::STATUS_ERROR;
+		}
 	}
+	// Works without the library once the DisplayXR app was opened on the device.
+	const String no_client_note = android_openxr && !client_library
+			? String("Without the DisplayXR client library (DisplayXR-Client-<version>.aar from a runtime release, in ") +
+					DisplayXREditorPlugin::get_addon_path("android") + String("), open the DisplayXR app on the device once before running the game.")
+			: String();
 	if (problems.is_empty()) {
-		f.detail = android.is_empty() ? "Godot's OpenXR module is on." : "Godot's OpenXR module is on, and the Android presets export arm64-v8a only.";
+		if (android.is_empty()) {
+			f.detail = "Godot's OpenXR module is on.";
+		} else if (no_client_note.is_empty()) {
+			f.detail = "Godot's OpenXR module is on, and the Android presets export OpenXR builds for arm64-v8a with the DisplayXR client library.";
+		} else {
+			fail(f, DisplayXRProjectCheck::STATUS_INFO, String("Godot's OpenXR module is on, and the Android presets export OpenXR builds for arm64-v8a. ") + no_client_note);
+		}
 		return f;
 	}
 	String detail = String("; ").join(problems) + String(".");
-	fail(f, status, detail.substr(0, 1).to_upper() + detail.substr(1));
+	detail = detail.substr(0, 1).to_upper() + detail.substr(1);
+	if (!no_client_note.is_empty()) {
+		detail += String(" ") + no_client_note;
+	}
+	fail(f, status, detail);
 	return f;
 }
 

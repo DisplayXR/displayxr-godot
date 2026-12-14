@@ -28,6 +28,7 @@ common log lines mean.
 - [Hands and controllers](#hands-and-controllers)
 - [Stereo shaders](#stereo-shaders)
 - [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell)
+- [Exporting for Android](#exporting-for-android)
 - [Project settings](#project-settings)
 - [Sample project](#sample-project)
 - [Running without a 3D display](#running-without-a-3d-display)
@@ -347,7 +348,7 @@ changes anything by itself.
 | 2D UI in 3D | The main scene (with its instanced scenes) has a visible `CanvasLayer` that is not a `DisplayXRWindowUI`, or `Control`s on the root canvas: Godot draws no 2D into the stereo views, so they are not shown while 3D runs. |
 | Physics object picking | Off (a note: `CollisionObject3D` mouse events need it). |
 | Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux, macOS or Android when the project has an export preset for them. |
-| Linux, macOS and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
+| Linux, macOS and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`, has *XR Mode* Regular (a warning: that export runs in 2D), or with *XR Mode* OpenXR does not use a Gradle build or, with the client library, exports with a Min SDK under 29. A note when an OpenXR Android preset exists and the client library is not in `addons/displayxr/android/` (see [Exporting for Android](#exporting-for-android)). |
 | App manifest ID | `displayxr/app_manifest/id` is not a valid id. |
 | DisplayXR runtime on this machine | The active OpenXR runtime is not DisplayXR (a note; **Open** goes to the runtime's download page). |
 
@@ -636,6 +637,50 @@ another app:
 
 Icons whose content did not change are not rewritten, since the shell keeps
 the icons of the apps it lists open.
+
+## Exporting for Android
+
+On Android the game runs on Godot's OpenXR module, with the DisplayXR runtime
+installed on the device. In the Android export preset set:
+
+- *XR Features > XR Mode* to **OpenXR**;
+- *Gradle Build > Use Gradle Build* on (the export installs Godot's Android
+  build template if the project has none; *Project > Setup Android Build...*
+  installs it beforehand);
+- *Architectures* to `arm64-v8a` only: the plugin's library is built for
+  arm64.
+
+The plugin then adds to the export:
+
+- the Khronos OpenXR loader
+  (`org.khronos.openxr:openxr_loader_for_android:1.1.63`, the version Godot
+  4.8 names), which Godot does not bundle on Android. Its manifest lets the
+  game look up the active OpenXR runtime;
+- `<queries>` entries for the DisplayXR runtime's packages and its service:
+  from Android 11 on, an app sees another app only if it declares it;
+- `com.displayxr.force_ipc` in the application element, which puts the game
+  on the runtime's service: the runtime's in-process path needs an app that
+  binds its own surface, which the plugin does not do on Android yet. Check
+  which path a game got with `adb logcat | grep "Hybrid mode:"`.
+
+**The DisplayXR client library.** Each runtime release has a
+`DisplayXR-Client-<version>.aar` attached. Copy it into
+`addons/displayxr/android/` and the plugin adds it to the export too, with
+`androidx.startup`, the one library it depends on (the newest file wins when
+there are several). It wakes the runtime before the OpenXR loader looks for
+it, and carries the runtime's Vulkan queue layer, which lets the runtime
+refresh the 3D image at the panel's rate on some GPUs. It needs Min SDK 29
+or higher, as the runtime does: Godot's default with the Mobile or Forward+
+renderer on Vulkan. With Compatibility set *Gradle Build > Min SDK* to 29.
+
+Without the client library, open the DisplayXR app on the device once after
+the runtime is installed or updated. Until then Android keeps the runtime
+stopped, and Godot's OpenXR module cannot start (`XR_ERROR_RUNTIME_UNAVAILABLE`
+in the log).
+
+The project check flags an Android preset that does not fit. Read the log
+with `adb logcat`: the plugin's lines are under Godot's `godot` tag, with the
+`DisplayXR:` prefix.
 
 ## Project settings
 

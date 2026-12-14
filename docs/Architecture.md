@@ -185,6 +185,16 @@ of release builds, so none of it is in an exported game:
   build step does, and leaves a file there alone when it points at another
   executable that still exists. Icons are rewritten only when they changed:
   the shell keeps them open.
+- `DisplayXRAndroidExportPlugin` serves Android exports with *XR Mode*
+  OpenXR, through Godot's Gradle build hooks: the Khronos OpenXR loader as a
+  dependency (Godot bundles none on Android), `<queries>` for the DisplayXR
+  runtime's packages and its `CONNECT` service in the manifest,
+  `com.displayxr.force_ipc` in the application element (the runtime's
+  in-process path needs an app that binds its own surface), and, when
+  `addons/displayxr/android/` holds a `DisplayXR-Client*.aar`, that library
+  with `androidx.startup` (a local library brings no dependencies of its
+  own). Godot calls these hooks after `_export_begin`, so the preset's
+  options are readable there.
 - `DisplayXRGizmoPlugin` draws the convergence plane of `DisplayXRCamera` and
   the virtual display and nominal-viewer frustum of `DisplayXRDisplay`, from
   the same numbers the rig uses (a default display in the editor).

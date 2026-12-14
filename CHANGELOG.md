@@ -102,3 +102,8 @@ First version.
   a view over Godot's content view with `XR_DXR_cocoa_window_binding`; input
   goes to Godot. Window UI layers work on Metal. The library is a universal
   `.framework` for macOS 10.13 or later, built in CI.
+- Android exports with *XR Mode* OpenXR get the Khronos OpenXR loader and the
+  manifest queries that let the game reach the DisplayXR runtime, run on the
+  runtime's service (`com.displayxr.force_ipc`), and get the DisplayXR client
+  library when it is in `addons/displayxr/android/`. The
+  project check covers the Android preset's XR mode, Gradle build and Min SDK.

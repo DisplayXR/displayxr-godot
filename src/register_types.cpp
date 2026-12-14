@@ -80,6 +80,7 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 #ifdef DEBUG_ENABLED
 		case MODULE_INITIALIZATION_LEVEL_EDITOR:
 			GDREGISTER_INTERNAL_CLASS(DisplayXRExportPlugin);
+			GDREGISTER_INTERNAL_CLASS(DisplayXRAndroidExportPlugin);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRGizmoPlugin);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRSceneMenuPlugin);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRProjectCheck);

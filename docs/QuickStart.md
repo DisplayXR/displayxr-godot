@@ -84,6 +84,9 @@ On Linux and macOS: `export DXR_PLUGIN_EXCLUSIVE=sim-display SIM_DISPLAY_OUTPUT=
   (on Windows `%APPDATA%\Godot\app_userdata\<project>\logs\`, unless the
   project sets its own user folder). Warnings and errors also show in the
   editor's **Debugger > Errors** tab.
+- **On Android**: `adb logcat`; the plugin's lines are under the `godot` tag.
+  Exporting for Android needs a few preset settings; see the README's
+  *Exporting for Android*.
 - **The runtime**: its own lines go to the same console. On Windows it also
   writes `%LOCALAPPDATA%\DisplayXR\DisplayXR_<exe>.<pid>_<timestamp>.log`
   for each process. `displayxr-cli.exe report --zip <file>` collects the
