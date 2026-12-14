@@ -93,6 +93,10 @@ protected:
 	static void _bind_methods() {}
 
 private:
+	// features.begin_frame() once a frame, from whichever hook runs first.
+	void begin_features_frame();
+	uint64_t features_frame = UINT64_MAX;
+
 	static DisplayXROpenXRExtension *singleton;
 
 	void update_render_region();

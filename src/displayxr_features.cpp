@@ -70,17 +70,19 @@ DisplayXRFeatures::Extensions DisplayXRFeatures::pick_extensions(PFN_xrGetInstan
 		r_names.push_back(XR_DXR_CURSOR_DEPTH_EXTENSION_NAME);
 		ext.cursor_depth = cursor;
 	}
-	// Local2D layers came with spec 3.
+	// Local2D layers came with spec 3, but spec 4 moved the structure type
+	// values to the ones in our header.
 	const uint32_t local = dxr::Session::extension_version(p_gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME);
-	if (local >= 3) {
+	if (local >= LOCAL_3D_ZONE_MIN_SPEC) {
 		r_names.push_back(XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME);
 		ext.local_3d_zone = true;
 	}
-	// Zones only together with local_3d_zone spec 4+ (and the view rig, which
-	// is always on): the instance would not be created otherwise.
-	if (local >= 4 && dxr::Session::extension_version(p_gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME) != 0) {
+	// Zones only together with local_3d_zone (and the view rig, which is
+	// always on): the instance would not be created otherwise.
+	const uint32_t zones = dxr::Session::extension_version(p_gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME);
+	if (ext.local_3d_zone && zones != 0) {
 		r_names.push_back(XR_DXR_DISPLAY_ZONES_EXTENSION_NAME);
-		ext.display_zones = true;
+		ext.display_zones = zones;
 	}
 	return ext;
 }
@@ -222,6 +224,24 @@ void DisplayXRFeatures::after_locate(bool p_located) {
 	const bool draw = p_located && cursor_chain.will_draw();
 	cursor_state = draw ? CURSOR_LIFTED : CURSOR_ON_GLASS;
 	set_cursor_shown(draw, true);
+	if (draw) {
+		keep_os_cursor_hidden();
+	}
+}
+
+void DisplayXRFeatures::keep_os_cursor_hidden() {
+	// The game showed the mouse again while the runtime draws (a menu that
+	// sets its own mouse mode): hide it again, and bring that mode back after.
+	if (!os_cursor_hidden || !requests().cursor_hide_os) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	const Input::MouseMode mode = input->get_mouse_mode();
+	if (mode == Input::MOUSE_MODE_VISIBLE || mode == Input::MOUSE_MODE_CONFINED) {
+		hidden_from = mode;
+		hidden_to = mode == Input::MOUSE_MODE_VISIBLE ? Input::MOUSE_MODE_HIDDEN : Input::MOUSE_MODE_CONFINED_HIDDEN;
+		input->set_mouse_mode(hidden_to);
+	}
 }
 
 DisplayXRRig *DisplayXRFeatures::find_rig() const {

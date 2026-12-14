@@ -78,8 +78,10 @@ public:
 	struct Extensions {
 		uint32_t cursor_depth = 0; // spec version; 0 = off
 		bool local_3d_zone = false;
-		bool display_zones = false;
+		uint32_t display_zones = 0; // spec version; 0 = off
 	};
+	// Local2D layers: spec 4 moved the structure type values.
+	static constexpr uint32_t LOCAL_3D_ZONE_MIN_SPEC = 4;
 	static Extensions pick_extensions(PFN_xrGetInstanceProcAddr p_gipa, std::vector<const char *> &r_names);
 
 	~DisplayXRFeatures();
@@ -134,6 +136,7 @@ private:
 	// A hit point the script set for this frame: true, with or without content.
 	bool manual_point(bool &r_has_content, Vector3 &r_nearest) const;
 	void set_cursor_shown(bool p_shown, bool p_signal);
+	void keep_os_cursor_hidden();
 
 	const dxr::Session *session = nullptr;
 	const dxr::FrameViews *views = nullptr;

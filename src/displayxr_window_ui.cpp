@@ -22,7 +22,7 @@ void DisplayXRWindowUI::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_layered"), &DisplayXRWindowUI::is_layered);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "disparity", PROPERTY_HINT_RANGE, "-0.05,0.05,0.0005,or_less,or_greater"), "set_disparity", "get_disparity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resolution_scale", PROPERTY_HINT_RANGE, "0.25,1,0.05"), "set_resolution_scale", "get_resolution_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resolution_scale", PROPERTY_HINT_RANGE, "0.1,1,0.05"), "set_resolution_scale", "get_resolution_scale");
 }
 
 DisplayXRWindowUI::DisplayXRWindowUI() {

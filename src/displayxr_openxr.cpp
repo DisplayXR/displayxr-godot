@@ -6,6 +6,7 @@
 #include "displayxr_interface.h"
 #include "dxr_platform.h"
 
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/open_xrapi_extension.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
@@ -95,12 +96,13 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 		dxr::log_error("could not use Godot's OpenXR instance.");
 		return as_handle(p_next_pointer);
 	}
-	// The cursor is used from spec 5 (the runtime draws), Local2D from spec 3.
+	// The cursor is used from spec 5 (the runtime draws), Local2D from spec 4.
 	feature_extensions = DisplayXRFeatures::Extensions();
 	const uint32_t cursor_spec = ext_cursor_depth ? dxr::Session::extension_version(gipa, XR_DXR_CURSOR_DEPTH_EXTENSION_NAME) : 0;
 	feature_extensions.cursor_depth = cursor_spec >= dxr::CURSOR_DEPTH_DRAW_SPEC ? cursor_spec : 0;
-	feature_extensions.local_3d_zone = ext_local_3d_zone && dxr::Session::extension_version(gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME) >= 3;
-	feature_extensions.display_zones = ext_display_zones && feature_extensions.local_3d_zone;
+	feature_extensions.local_3d_zone = ext_local_3d_zone &&
+			dxr::Session::extension_version(gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME) >= DisplayXRFeatures::LOCAL_3D_ZONE_MIN_SPEC;
+	feature_extensions.display_zones = ext_display_zones && feature_extensions.local_3d_zone ? dxr::Session::extension_version(gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME) : 0;
 
 #ifdef _WIN32
 	if (ext_window_binding) {
@@ -130,8 +132,10 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 		session.shutdown();
 		return;
 	}
-	// For the rig chained on Godot's own xrLocateViews.
+	// For the rig chained on Godot's own xrLocateViews, and the display zone
+	// on its projection layer (Godot asks only registered wrappers).
 	get_openxr_api()->register_frame_info_extension(this);
+	get_openxr_api()->register_projection_layer_extension(this);
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
 	start_window_layers();
@@ -145,6 +149,7 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 	features.detach(true);
 	if (session.get_session() != XR_NULL_HANDLE) {
 		get_openxr_api()->unregister_frame_info_extension(this);
+		get_openxr_api()->unregister_projection_layer_extension(this);
 	}
 	session.destroy_session();
 	openxr_interface.unref();
@@ -234,7 +239,17 @@ uint64_t DisplayXROpenXRExtension::_set_view_locate_info_and_get_next_pointer(vo
 	if (!is_active() || !session.has_view_rig()) {
 		return as_handle(p_next_pointer);
 	}
+	// Godot locates before the wrappers' _on_process: this frame's zone first.
+	begin_features_frame();
 	return as_handle(features.chain_godot_locate(session.build_rig_chain(rig, godot_locate_chain, p_next_pointer)));
+}
+
+void DisplayXROpenXRExtension::begin_features_frame() {
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (frame != features_frame) {
+		features_frame = frame;
+		features.begin_frame();
+	}
 }
 
 uint64_t DisplayXROpenXRExtension::_set_projection_layer_and_get_next_pointer(void *p_next_pointer) {
@@ -281,7 +296,7 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 	session.poll_display_info();
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
-	features.begin_frame();
+	begin_features_frame();
 	update_render_region();
 
 	dxr::LocatedFrame located;

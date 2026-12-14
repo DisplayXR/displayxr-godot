@@ -9,8 +9,9 @@
 //
 // Like DisplayXRWindowUI, the canvas is drawn into an internal SubViewport
 // (only the rect's part of it) and the node stays in the main viewport, so
-// its Controls get input as in any CanvasLayer. Without DisplayXR, or with a
-// runtime without Local2D layers, it is an ordinary CanvasLayer.
+// its Controls get input as in any CanvasLayer. With a runtime without
+// Local2D layers it is a window-space layer at no disparity; without
+// DisplayXR, an ordinary CanvasLayer.
 
 #pragma once
 
@@ -27,7 +28,7 @@ public:
 	void set_rect(const Rect2 &p_rect) { rect = p_rect; }
 	Rect2 get_rect() const { return rect; }
 	// Where the layer is this frame, in the game window's client pixels
-	// (empty while not layered).
+	// (empty while it is not a Local2D layer).
 	Rect2i get_pixel_rect() const { return is_layered() ? pixel_rect : Rect2i(); }
 
 protected:
@@ -41,6 +42,7 @@ protected:
 private:
 	Rect2 rect;
 	Rect2i pixel_rect;
+	bool flat = false; // a Local2D layer; else window-space at no disparity
 };
 
 } // namespace godot

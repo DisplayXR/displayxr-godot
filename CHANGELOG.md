@@ -70,9 +70,12 @@ First version.
   Physics source, or a hit point from script), and the OS cursor is hidden
   while it does. Project settings `displayxr/cursor_depth/*`.
 - Display zone (`XR_DXR_display_zones`): `set_display_zone()` puts the 3D
-  views in one rect of the window (window pixels), with an optional soft edge.
+  views in one rect of the window (window pixels), with an optional soft edge
+  (`XR_DXR_display_zones` spec 3). On Godot's OpenXR module the zone is
+  chained on the projection layer Godot submits.
 - `DisplayXRLocal2D`: a `CanvasLayer` shown flat in a rect of the window
-  (fractions of the window) as an `XR_DXR_local_3d_zone` Local2D layer.
+  (fractions of the window) as an `XR_DXR_local_3d_zone` Local2D layer (spec 4
+  or later); with an older runtime it is drawn as a window-space layer.
 - While XR renders the window, the root's canvas transform maps the mouse to
   the main viewport's 2D units (the render target's), so `DisplayXRWindowUI`
   Controls take clicks in 3D and the rig's screen points match the mouse.

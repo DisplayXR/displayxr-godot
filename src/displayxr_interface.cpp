@@ -615,7 +615,11 @@ void DisplayXRInterface::update_root_canvas(bool p_active) {
 	if (!root) {
 		return;
 	}
-	const Vector2 units = root->get_visible_rect().size;
+	// The size Godot gives the root this frame (Viewport::_check_xr_size runs
+	// later in the frame): the primary interface's render target, which on
+	// the own session update_render_target() has just set.
+	const Ref<XRInterface> primary = XRServer::get_singleton()->get_primary_interface();
+	const Vector2 units = primary.is_valid() ? primary->get_render_target_size() : root->get_visible_rect().size;
 	const Vector2 pixels = Vector2(root->get_size());
 	if (p_active && root->is_using_xr() && units.x > 0.0f && units.y > 0.0f && pixels.x > 0.0f && pixels.y > 0.0f) {
 		if (!root_canvas_set) {
@@ -637,7 +641,6 @@ void DisplayXRInterface::_process() {
 		return;
 	}
 	update_mode_switch();
-	update_root_canvas(true);
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -667,6 +670,8 @@ void DisplayXRInterface::_process() {
 			}
 		}
 	}
+	// After the render target: input and Controls use this frame's size.
+	update_root_canvas(true);
 	// A teardown above (session lost or stopped) is deferred, so this still
 	// runs on a valid interface. The runtime's event and the located views
 	// agree on the tracking state; whichever comes first signals it.

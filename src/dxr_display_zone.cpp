@@ -14,13 +14,14 @@ bool same_rect(const XrRect2Di &p_a, const XrRect2Di &p_b) {
 
 } // namespace
 
-void DisplayZone::attach(const Session &p_session, bool p_enabled) {
+void DisplayZone::attach(const Session &p_session, uint32_t p_spec) {
 	detach();
-	if (!p_enabled || p_session.get_session() == XR_NULL_HANDLE) {
+	if (p_spec == 0 || p_session.get_session() == XR_NULL_HANDLE) {
 		return;
 	}
 	session = &p_session;
 	enabled = true;
+	feather_supported = p_spec >= DISPLAY_ZONES_FEATHER_SPEC;
 	xrGetDisplayZoneCapabilitiesDXR_ = reinterpret_cast<PFN_xrGetDisplayZoneCapabilitiesDXR>(p_session.get_function("xrGetDisplayZoneCapabilitiesDXR"));
 	xrGetDisplayZoneRecommendedViewSizeDXR_ = reinterpret_cast<PFN_xrGetDisplayZoneRecommendedViewSizeDXR>(
 			p_session.get_function("xrGetDisplayZoneRecommendedViewSizeDXR"));
@@ -38,6 +39,7 @@ void DisplayZone::query_capabilities() {
 void DisplayZone::detach() {
 	session = nullptr;
 	enabled = false;
+	feather_supported = false;
 	capable = -1;
 	xrGetDisplayZoneCapabilitiesDXR_ = nullptr;
 	xrGetDisplayZoneRecommendedViewSizeDXR_ = nullptr;
@@ -116,7 +118,7 @@ const void *DisplayZone::chain_submit(const void *p_next) {
 	}
 	// The feather is read at submit only (spec 3); without it the edge is hard.
 	const void *zone_next = p_next;
-	if (feather_px > 0.0f) {
+	if (feather_px > 0.0f && feather_supported) {
 		submit_feather = { XR_TYPE_DISPLAY_ZONE_FEATHER_DXR };
 		submit_feather.next = p_next;
 		submit_feather.radiusPx = feather_px;

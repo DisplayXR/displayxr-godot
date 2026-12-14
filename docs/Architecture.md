@@ -149,8 +149,9 @@ module path, its own otherwise), so every method behaves the same on both.
 Eye tracking state and the eyes in display space come from the located views
 (`XrViewDisplayRawDXR` chained on the view state); `eye_tracking_changed` fires at the end of the interface's `_process` when it
 differs from the last one sent. The runtime's
-`XrEventDataEyeTrackingStateChangedDXR` is consumed and not used for this, so
-the signal agrees with the views Godot renders. `capture_atlas()` calls
+`XrEventDataEyeTrackingStateChangedDXR` updates the managed / manual mode and
+sends the signal at once; the check at the end of `_process` keeps it in step
+with the views Godot renders. `capture_atlas()` calls
 `xrCaptureAtlasDXR`, which writes the PNG on the runtime's next composited
 frame; the default name and the `atlas_saved` signal (sent when the request
 is accepted, as the Unity plugin does) follow the Unity plugin.
@@ -362,7 +363,11 @@ stretched to its pixels. `DisplayXRLocal2D` does the same for the part of the
 canvas over its rect only, a SubViewport of the rect's window pixels, and
 submits an `XrCompositionLayerLocal2DDXR` there: the runtime composites it
 after the weave, flat, and the display is 2D under it. Local2D layers go under
-the window-space layers.
+the window-space layers. They need `XR_DXR_local_3d_zone` spec 4 or later
+(spec 4 moved its structure type values); without it a `DisplayXRLocal2D` is
+submitted as a window-space layer over the whole window, at disparity 0, so
+what it draws stays visible where its Controls take input. A display zone's
+feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 
 ## Shutdown and loss
 

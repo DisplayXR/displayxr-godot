@@ -26,10 +26,20 @@ void DisplayXRLocal2D::_validate_property(PropertyInfo &p_property) const {
 }
 
 bool DisplayXRLocal2D::can_layer(const DisplayXRInterface &p_xr) const {
-	return p_xr.are_local_2d_layers_active();
+	// Without Local2D layers the canvas still shows over the 3D views, as a
+	// window-space layer at no disparity, rather than not at all while its
+	// Controls keep taking clicks.
+	return p_xr.are_window_layers_active();
 }
 
 void DisplayXRLocal2D::get_canvas_region(Rect2 &r_canvas, Vector2i &r_pixels) {
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	flat = xr && xr->are_local_2d_layers_active();
+	if (!flat) {
+		pixel_rect = Rect2i();
+		DisplayXRWindowUI::get_canvas_region(r_canvas, r_pixels);
+		return;
+	}
 	// The rect is in fractions of the window: it holds still while the render
 	// size (and with it the main viewport's 2D units) changes, and lines up
 	// with Controls anchored at the same fractions.
@@ -51,6 +61,12 @@ void DisplayXRLocal2D::get_canvas_region(Rect2 &r_canvas, Vector2i &r_pixels) {
 }
 
 void DisplayXRLocal2D::fill_source(dxr::WindowLayerSource &r_source) const {
+	if (!flat) {
+		r_source.kind = dxr::WindowLayerSource::WINDOW_SPACE;
+		r_source.disparity = 0.0f;
+		r_source.rect = Rect2i();
+		return;
+	}
 	r_source.kind = dxr::WindowLayerSource::LOCAL_2D;
 	r_source.disparity = 0.0f;
 	r_source.rect = pixel_rect;

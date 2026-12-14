@@ -16,6 +16,7 @@
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/world3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -410,7 +411,10 @@ void DisplayXRAutoConvergence::refresh_model() {
 	front_cap_percent = 100.0f * cap_front;
 	behind_cap_percent = 100.0f * cap_behind;
 
-	const Vector2 size = rig->get_view_canvas().size;
+	// The canvas's shape on the screen: its 2D units need not have the
+	// window's aspect (Godot's swapchain on the OpenXR module path).
+	const Viewport *viewport = rig->get_viewport();
+	const Vector2 size = viewport ? viewport->get_screen_transform().basis_xform(rig->get_view_canvas().size) : Vector2();
 	const float aspect = size.y > 0.0f && size.x / size.y > 0.01f ? size.x / size.y : 16.0f / 9.0f;
 	const float tan_half_h = std::tan(rig->get_vertical_fov() * 0.5f * (float)(Math::PI / 180.0)) * aspect;
 	k = ac::disparity_scale(ac::NOMINAL_IPD_M, tan_half_h);

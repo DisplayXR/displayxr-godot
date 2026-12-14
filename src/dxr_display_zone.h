@@ -19,11 +19,14 @@
 
 namespace dxr {
 
+// XrDisplayZoneFeatherDXR came with XR_DXR_display_zones spec 3.
+constexpr uint32_t DISPLAY_ZONES_FEATHER_SPEC = 3;
+
 class DisplayZone {
 public:
-	// Session created. p_enabled: XR_DXR_display_zones (with
-	// XR_DXR_local_3d_zone and XR_DXR_view_rig) is on the instance.
-	void attach(const Session &p_session, bool p_enabled);
+	// Session created. p_spec: XR_DXR_display_zones' version on the instance
+	// (with XR_DXR_local_3d_zone and XR_DXR_view_rig); 0 = off.
+	void attach(const Session &p_session, uint32_t p_spec);
 	void detach();
 
 	// The extension is on and the runtime has not said it takes no zones.
@@ -51,6 +54,7 @@ private:
 
 	const Session *session = nullptr;
 	bool enabled = false;
+	bool feather_supported = false; // XrDisplayZoneFeatherDXR: spec 3
 	int capable = -1; // -1 not asked yet
 	PFN_xrGetDisplayZoneCapabilitiesDXR xrGetDisplayZoneCapabilitiesDXR_ = nullptr;
 	PFN_xrGetDisplayZoneRecommendedViewSizeDXR xrGetDisplayZoneRecommendedViewSizeDXR_ = nullptr;

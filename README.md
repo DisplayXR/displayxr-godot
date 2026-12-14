@@ -4,7 +4,9 @@ Godot plugin for rendering on eye-tracked 3D light field displays through the
 DisplayXR OpenXR runtime. It is a GDExtension that adds an XR interface and two
 camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 
-**Status:** first version. Windows, Direct3D 12, Godot 4.8 or later.
+**Status:** first version. Godot 4.8 or later on Windows: on Godot's OpenXR
+module (Vulkan, Direct3D 12 or OpenGL) or on the plugin's own session
+(Direct3D 12).
 
 ## Contents
 
@@ -266,10 +268,12 @@ an ordinary `CanvasLayer`.
 
 Godot sizes an XR viewport to its render target, so while DisplayXR runs the
 main viewport's 2D units (its visible rect, which Controls anchor to) are the
-render target's pixels, not the window's. The plugin sets the root's canvas
-transform to window / render target, so mouse events arrive in those units
-too, and `get_viewport().get_screen_transform()` turns them into window
-pixels.
+render target's pixels, not the window's. The plugin sets the root's global
+canvas transform to window / render target, so mouse events arrive in those
+units too, and `get_viewport().get_screen_transform()` turns them into window
+pixels. The plugin owns that transform while DisplayXR runs: a value the game
+sets is overwritten each frame, and the game's own value comes back when
+DisplayXR stops.
 
 - On Godot's OpenXR module path the render target is the swapchain, which
   keeps one size for the session.
@@ -355,7 +359,7 @@ func _ready() -> void:
 | `get_eye_positions()` | `PackedVector3Array`: the left and right eye relative to the current rig node, in its local space. Empty before the first frame. |
 | `get_viewer_position()` | `Vector3`: the point between the eyes, in the rig node's local space. Use `rig.to_global()` for world space. |
 | `get_physical_eye_positions()` | `PackedVector3Array`: the eyes in metres from the display centre (+X right, +Y up, +Z towards the viewer), whatever the rig. |
-| `capture_atlas(path_prefix := "", projection_only := true)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<views>_<cols>x<rows>.png`. The default prefix is `<Pictures>/DisplayXR/<project name>-<n>`, numbered after the captures already there, as in the Unity plugin. `projection_only` leaves out layers drawn on top of the 3D views (`DisplayXRWindowUI`). Returns a Dictionary (`path`, `path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. |
+| `capture_atlas(path_prefix := "", projection_only := true)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<tiles>_<cols>x<rows>.png` (`tiles` = cols × rows). The default prefix is `<Pictures>/DisplayXR/<project name>-<n>`, numbered after the captures already there, as in the Unity plugin. `projection_only` leaves out layers drawn on top of the 3D views (`DisplayXRWindowUI`). Returns a Dictionary (`path`, `path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. |
 
 `get_display_info()` keys:
 
@@ -365,7 +369,8 @@ func _ready() -> void:
 | `size_meters`, `size_pixels` | The physical display. |
 | `nominal_viewer` | The design viewing position, metres from the display centre. |
 | `recommended_view_scale` | View size as a fraction of the window, for the 3D mode. |
-| `desktop_position` | The display's top-left corner on the desktop (if known). |
+| `desktop_position`, `panel_confirmed` | The display's top-left corner on the desktop, and whether a 3D panel was found there (both only if known). |
+| `max_view_size` | The largest view the runtime renders (if known). |
 | `modes` | Array of Dictionaries: `index`, `name`, `view_count`, `tiles`, `view_scale`, `is_3d`, `active`. |
 | `eye_tracking_modes` | `PackedStringArray`: `"managed"`, `"manual"`, or empty if the display has no eye tracking. |
 | `default_eye_tracking_mode` | The mode the display starts in (only with eye tracking). |
@@ -382,7 +387,7 @@ func _ready() -> void:
 | `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
-| `session_stopped` | The runtime stopped the session. If it does not start it again within 3 s, the game continues in 2D. |
+| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D; on the OpenXR module path Godot runs the session's lifecycle. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
 
@@ -443,9 +448,10 @@ fill it. `get_pixel_rect()` is where it is in window pixels. While DisplayXR run
 the part of its canvas inside the rect is composited by the runtime after the
 weave, flat, at the rect's window pixels, and the display is 2D there. Where
 the canvas is transparent the 3D views show through. Its Controls keep their
-input. It needs `XR_DXR_local_3d_zone`; without it the node is a plain
-`CanvasLayer`. Local2D layers go over the 3D views and under the
-`DisplayXRWindowUI` layers.
+input. Local2D layers go over the 3D views and under the `DisplayXRWindowUI`
+layers. They need `XR_DXR_local_3d_zone` (spec 4 or later); without it the node
+is drawn as a `DisplayXRWindowUI` layer over the whole window (no 2D region on
+the display), and `get_pixel_rect()` is empty.
 
 ## Hands and controllers
 
