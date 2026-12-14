@@ -93,3 +93,8 @@ First version.
   start-up log line). CI runs on every pull request; a `v*` tag builds every
   platform and drafts a GitHub Release with the addon zip, and the
   `/release` skill signs the Windows libraries and publishes it.
+- Linux under X11 (Godot's OpenXR module): the runtime presents into a child
+  of the game window with `XR_DXR_xlib_window_binding`, so the 3D image shows
+  in the game window and input goes to Godot; libX11 is loaded at run time.
+  The game window moves to the 3D display as on Windows. Under Wayland the
+  runtime still opens its own window.

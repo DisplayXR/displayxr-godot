@@ -22,7 +22,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/dxr_runtime.*` | Finds the active runtime (`XR_RUNTIME_JSON`, else the Khronos registry key), loads its DLL in-process, negotiates the loader interface. | `DisplayXRSession::LoadOpenXRLoader` |
 | `src/dxr_session.*` | Instance, system, display info, D3D12 session, events, frame loop, `xrLocateViews` with the view rig, rendering modes, eye tracking mode, atlas capture. On the OpenXR module path it attaches to Godot's instance and session instead of making its own. | `DisplayXRSession` |
 | `src/dxr_views.*` | The located views of one frame: camera offsets, projections, eye positions, tracking edges. | `DisplayXRDevice` (views) |
-| `src/dxr_overlay_win32.*` | The child window the runtime presents into. | `DisplayXRCompositor` (child window) |
+| `src/dxr_overlay_window.h`, `src/dxr_overlay_win32.cpp`, `src/dxr_overlay_x11.cpp` | The child window the runtime presents into (Windows, X11; none elsewhere). | `DisplayXRCompositor` (child window) |
 | `src/dxr_swapchain_d3d12.*` | The runtime's swapchain, its images wrapped as Godot textures. | `DisplayXRCompositor` (swapchain) |
 | `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. On the OpenXR module path it is only the script API. | `DisplayXRDevice` |
 | `src/displayxr_openxr.*` | The OpenXR extension wrapper for Godot's OpenXR module. | — |
@@ -55,8 +55,8 @@ The extension adds:
 
 | Hook | What it does |
 |---|---|
-| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, `XR_DXR_win32_window_binding`, `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without the first three (another runtime) the wrapper does nothing. |
-| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found with `EnumWindows` (class `Engine`, this process). |
+| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
+| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11. Without the window (Wayland, no libX11) the runtime opens its own. |
 | `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. |
 | `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's; a display zone goes in front of it. |
 | `_set_projection_layer_and_get_next_pointer` | The display zone (and its feather) on Godot's projection layer. |
@@ -286,6 +286,30 @@ into a `WS_CHILD` window that covers the game window's client area:
 
 The child follows the game window's size every frame.
 
+On X11 (desktop Linux, OpenXR module path) the same holds for the same
+reason: two presenters on one window show nothing. The plugin loads libX11 at
+run time (so it builds and loads without X11), opens its own Xlib connection,
+finds Godot's window by `_NET_WM_PID` (the largest window of this process, a
+few levels below the root, as a window manager frame or the editor's Game tab
+nests it; Godot's game window, WM_CLASS `Godot_Engine`, wins over another
+window with the same PID, as can happen in a PID namespace), and binds a child
+window with `XR_DXR_xlib_window_binding`. The child selects no events, so X
+delivers the mouse and the keyboard to Godot's window; it moves and clips with
+its parent, so only its size is followed (`XGetGeometry` each frame). Godot
+selects `SubstructureRedirect` on its window and answers no map or configure
+requests, so the child is override-redirect, or it would never be mapped or
+resized. Godot also takes the child's `ConfigureNotify` (through
+`SubstructureNotify`) as its own window's size; the child always has that
+size, so this changes nothing once the child has caught up. The child has no
+background and is mapped only while a session runs (`_on_session_created` to
+`_on_session_destroyed`), so a session that fails or ends leaves the game's
+own image visible. The connection stays open for the life of the process, as
+the runtime derives its XCB connection from it. X errors on that connection (a
+window already gone at shutdown) are caught around each call instead of
+reaching Godot's process-wide handler. Under Wayland there is no X11 window of
+the process: the plugin closes its connection, and the runtime opens its own
+window.
+
 The game window is moved to the 3D display whenever the display's desktop
 rect is first known or changes, so display info that arrives late (the
 driver identifies the panel after the session starts) still moves it. The
@@ -298,7 +322,9 @@ nothing; the origin-only struct is used only from an older runtime, where
 (0, 0) can also mean unknown. A rect the runtime did not confirm as a 3D
 panel moves nothing either. A game run from the editor sits in the
 editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
-3D while that tab is on the 3D display.
+3D while that tab is on the 3D display. On X11 Godot's screen positions are
+the desktop's physical pixels, so the screen is found by Godot's own screen
+rects; under Wayland a window cannot place itself, and the plugin only says so.
 
 ## Swapchain (own session)
 
@@ -407,8 +433,10 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 ## Not done yet
 
 - Linux and Android builds exist (Godot's OpenXR module path) but are not
-  tried on a 3D display yet; on Linux the runtime opens its own window (the
-  xlib / Wayland window binding is not chained yet). macOS (Metal) is not built.
+  tried on a 3D display yet. On X11 the runtime presents into a child of the
+  game window; under Wayland and on Android it opens its own window (the
+  Wayland and Android surface bindings are not chained yet). macOS (Metal) is
+  not built.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display.)

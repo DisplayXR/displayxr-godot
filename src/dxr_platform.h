@@ -48,8 +48,9 @@ void steer_runtime_to_adapter(uint64_t p_luid);
 // Returns true when the process is per-monitor aware afterwards.
 bool make_process_per_monitor_dpi_aware();
 
-// The game's main window, found without Godot's DisplayServer. Null if not
-// found (and on platforms without a window binding).
+// The game's main window (an HWND), found without Godot's DisplayServer.
+// Null if not found, and off Windows (on X11 the child window finds Godot's
+// window itself).
 void *find_game_window();
 
 // Where the platform keeps the user's pictures (Windows: the Pictures known

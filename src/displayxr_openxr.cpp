@@ -70,8 +70,10 @@ Dictionary DisplayXROpenXRExtension::_get_requested_extensions(uint64_t p_xr_ver
 	request[XR_DXR_CURSOR_DEPTH_EXTENSION_NAME] = as_handle(&ext_cursor_depth);
 	request[XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME] = as_handle(&ext_local_3d_zone);
 	request[XR_DXR_DISPLAY_ZONES_EXTENSION_NAME] = as_handle(&ext_display_zones);
-#ifdef _WIN32
+#if defined(_WIN32)
 	request[XR_DXR_WIN32_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
+#elif defined(__linux__) && !defined(__ANDROID__)
+	request[XR_DXR_XLIB_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #endif
 	return request;
 }
@@ -115,16 +117,21 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 			dxr::Session::extension_version(gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME) >= DisplayXRFeatures::LOCAL_3D_ZONE_MIN_SPEC;
 	feature_extensions.display_zones = ext_display_zones && feature_extensions.local_3d_zone ? dxr::Session::extension_version(gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME) : 0;
 
-#ifdef _WIN32
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 	if (ext_window_binding) {
 		// The runtime presents into a child of the game window, as on the
 		// D3D12 path: Godot keeps presenting its own swapchain to the window.
-		void *game_hwnd = dxr::find_game_window();
-		if (game_hwnd && overlay.create(game_hwnd)) {
+		if (overlay.create_in_game_window()) {
 			window_binding = {};
+#ifdef _WIN32
 			window_binding.type = XR_TYPE_WIN32_WINDOW_BINDING_CREATE_INFO_DXR;
-			window_binding.next = p_next_pointer;
 			window_binding.windowHandle = overlay.get_hwnd();
+#else
+			window_binding.type = XR_TYPE_XLIB_WINDOW_BINDING_CREATE_INFO_DXR;
+			window_binding.xDisplay = static_cast<Display *>(overlay.get_x11_display());
+			window_binding.window = overlay.get_x11_window();
+#endif
+			window_binding.next = p_next_pointer;
 			return as_handle(&window_binding);
 		}
 		dxr::log_warn("could not make the child window; the runtime opens its own window.");
@@ -137,8 +144,8 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	if (session.get_instance() == XR_NULL_HANDLE) {
 		return;
 	}
-	// The child window stays until the instance goes: the runtime presents
-	// into it for as long as Godot's session lives.
+	// The child window stays until the instance goes, shown while the
+	// session lives: the runtime presents into it.
 	if (!session.attach_session((XrSession)p_session)) {
 		session.shutdown();
 		return;
@@ -149,6 +156,7 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	get_openxr_api()->register_projection_layer_extension(this);
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
+	overlay.show();
 	start_window_layers();
 	features.attach(&session, &frame_views, feature_extensions);
 }
@@ -167,6 +175,8 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 	openxr_interface.unref();
 	frame_views.clear();
 	render_size = Size2i(0, 0);
+	// The game's own image shows again if Godot carries on without a session.
+	overlay.hide();
 }
 
 void DisplayXROpenXRExtension::start_window_layers() {
@@ -190,8 +200,10 @@ void DisplayXROpenXRExtension::pick_window_layer_format() {
 		api = dxr::GraphicsApi::D3D12;
 	} else if (driver == "vulkan") {
 		api = dxr::GraphicsApi::VULKAN;
+#ifdef _WIN32
 	} else if (driver.begins_with("opengl")) {
-		api = dxr::GraphicsApi::OPENGL;
+		api = dxr::GraphicsApi::OPENGL; // the copy needs WGL
+#endif
 	} else {
 		dxr::log_warn("window UI layers do not support the ", driver, " driver; DisplayXRWindowUI is not shown in 3D.");
 		return;

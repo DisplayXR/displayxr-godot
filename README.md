@@ -713,7 +713,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 ## Limitations
 
 - Windows is the tested platform. Linux and Android build (OpenXR module path)
-  but are not tried on a 3D display yet; macOS is not built.
+  but are not tried on a 3D display yet. On Linux under X11 the 3D image shows
+  in the game window; under Wayland and on Android the runtime opens its own
+  window. macOS is not built.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.

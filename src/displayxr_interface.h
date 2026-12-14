@@ -22,7 +22,7 @@
 #include "displayxr_features.h"
 #include "displayxr_input.h"
 #include "dxr_mode_switch.h"
-#include "dxr_overlay_win32.h"
+#include "dxr_overlay_window.h"
 #include "dxr_runtime.h"
 #include "dxr_session.h"
 #include "dxr_swapchain_d3d12.h"

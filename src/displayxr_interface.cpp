@@ -435,7 +435,7 @@ void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
 }
 
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
-#ifdef _WIN32
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 	// Acted on once per desktop position: when the runtime first knows it, and
 	// again if the panel moves (another monitor layout, a hotplug).
 	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
@@ -460,16 +460,32 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 		return;
 	}
 	DisplayServer *ds = DisplayServer::get_singleton();
-	// The runtime's rect is in physical pixels, which Godot's own screen
-	// positions are only when the process became per-monitor DPI aware. So
-	// the monitor is found natively, per-monitor aware, and Godot moves the
-	// window by screen index, in its own coordinates (it also keeps its
-	// fullscreen state that way). The rect's centre, or the origin when only
-	// that is known.
+	// Godot moves the window by screen index, in its own coordinates (it also
+	// keeps its fullscreen state that way). The screen holding the rect's
+	// centre, or the origin when only that is known.
 	const Vector2i panel = info.desktop_width > 0 && info.desktop_height > 0
 			? Vector2i(info.desktop_left + info.desktop_width / 2, info.desktop_top + info.desktop_height / 2)
 			: Vector2i(info.desktop_left, info.desktop_top);
+#ifdef _WIN32
+	// The runtime's rect is in physical pixels, which Godot's own screen
+	// positions are only when the process became per-monitor DPI aware. So
+	// the monitor is found natively, per-monitor aware.
 	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+#else
+	// On X11 Godot's screen positions are the desktop's physical pixels, as
+	// the runtime's rect is. Wayland does not let a window place itself.
+	if (ds->get_name() != "X11") {
+		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display.");
+		return;
+	}
+	int screen = -1;
+	for (int i = 0; i < ds->get_screen_count(); i++) {
+		if (Rect2i(ds->screen_get_position(i), ds->screen_get_size(i)).has_point(panel)) {
+			screen = i;
+			break;
+		}
+	}
+#endif
 	if (screen < 0 || screen >= ds->get_screen_count()) {
 		dxr::log_warn("no screen at the 3D display's position (", panel, "); the window stays where it is.");
 		return;

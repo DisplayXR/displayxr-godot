@@ -33,6 +33,10 @@ env.Append(CPPDEFINES=["XR_NO_PROTOTYPES"])
 if env["platform"] == "windows":
     env.Append(CPPDEFINES=["WIN32_LEAN_AND_MEAN", "NOMINMAX"])
     env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32", "ole32"])
+elif env["platform"] == "linux":
+    # libX11 is loaded at run time (dlopen), so the plugin needs no X11 to
+    # build or to load.
+    env.Append(LIBS=["dl"])
 
 sources = Glob("src/*.cpp")
 if env["target"] == "template_release":

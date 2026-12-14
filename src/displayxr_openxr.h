@@ -29,7 +29,7 @@
 #pragma once
 
 #include "displayxr_features.h"
-#include "dxr_overlay_win32.h"
+#include "dxr_overlay_window.h"
 #include "dxr_session.h"
 #include "dxr_views.h"
 #include "dxr_window_layers.h"
@@ -123,7 +123,11 @@ private:
 	StringName rig_tracker;
 	dxr::Session session;
 	dxr::OverlayWindow overlay;
+#if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
+#elif defined(__linux__) && !defined(__ANDROID__)
+	XrXlibWindowBindingCreateInfoDXR window_binding = {};
+#endif
 
 	Ref<OpenXRInterface> openxr_interface; // found on the first frame
 	dxr::RigParams rig;
