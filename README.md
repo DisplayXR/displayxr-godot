@@ -81,7 +81,7 @@ does. See [docs/Architecture.md](docs/Architecture.md).
 ## Requirements
 
 - Godot 4.8 or later (the XR camera API the plugin uses is new in 4.8).
-- Windows 10/11, 64-bit. Also built for Linux x86_64, macOS 10.13 or later
+- Windows 10/11, 64-bit. Also built for Linux x86_64, macOS 11 or later
   and Android arm64 (Godot's OpenXR module only; see
   [Limitations](#limitations)).
 - With Godot's OpenXR module on: Forward+ or Mobile on Vulkan or Direct3D 12
@@ -106,7 +106,7 @@ python -m SCons target=template_release
 
 The DLLs land in `project/addons/displayxr/bin/`. Linux, macOS and Android
 build the same way (`platform=linux`, `platform=macos` on a Mac, which makes
-a universal `.framework` for macOS 10.13 or later, or `platform=android
+a universal `.framework` for macOS 11 or later, or `platform=android
 arch=arm64`; Android needs `ANDROID_HOME` and an NDK, `ndk_version=...`). `godot-cpp` is a submodule
 pinned to `10.0.0-stable`; it is built against `api/extension_api-4-8.json`,
 the API dump of Godot 4.8 (`godot --dump-extension-api`).

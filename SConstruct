@@ -16,10 +16,11 @@ env = Environment(tools=["default"], PLATFORM="")
 #   Godot_v4.8-stable_win64_console.exe --headless --dump-extension-api
 env["custom_api_file"] = File("api/extension_api-4-8.json").abspath
 
-# macOS: the oldest macOS Godot 4.8 runs on, unless given on the command
-# line (the compiler's default is the build machine's own version). Also
-# LSMinimumSystemVersion in the framework's Info.plist below.
-MACOS_MINIMUM = "10.13"
+# macOS: the oldest macOS Godot 4.8 runs on (its Intel build targets 11.0, its
+# Apple silicon build 13.0), unless given on the command line (the compiler's
+# default is the build machine's own version). Also LSMinimumSystemVersion in
+# the framework's Info.plist below.
+MACOS_MINIMUM = "11.0"
 ARGUMENTS.setdefault("macos_deployment_target", MACOS_MINIMUM)
 
 env = SConscript("godot-cpp/SConstruct", {"env": env})
@@ -45,7 +46,8 @@ elif env["platform"] == "linux":
     env.Append(LIBS=["dl"])
 elif env["platform"] == "macos":
     # The child view (dxr_overlay_cocoa.mm), built without ARC.
-    env.Append(LINKFLAGS=["-framework", "AppKit", "-framework", "QuartzCore"])
+    # CoreGraphics for the screen lookup (dxr_platform_cocoa.mm).
+    env.Append(LINKFLAGS=["-framework", "AppKit", "-framework", "QuartzCore", "-framework", "CoreGraphics"])
 
 sources = Glob("src/*.cpp")
 if env["platform"] == "macos":
