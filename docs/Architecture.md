@@ -28,7 +28,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/displayxr_openxr.*` | The OpenXR extension wrapper for Godot's OpenXR module. | — |
 | `src/displayxr_rig.*`, `src/displayxr_rig_picking.cpp` | `DisplayXRCamera` / `DisplayXRDisplay` nodes: the plain camera, the rig pushed each frame, stereo object picking. | `UDisplayXRCamera` / `UDisplayXRDisplay` |
 | `src/dxr_stereo_math.*` | One eye's window as a frustum, the cyclopean frustum, screen point to ray and back. | — |
-| `src/displayxr_window_ui.*`, `src/dxr_window_layers.*` | `DisplayXRWindowUI` and the window-space layers its canvas is drawn through. | UI compositing |
+| `src/displayxr_window_ui.*`, `src/displayxr_local_2d.*`, `src/dxr_window_layers.*` | `DisplayXRWindowUI` (window-space layer) and `DisplayXRLocal2D` (Local2D layer, `XR_DXR_local_3d_zone`): a CanvasLayer drawn into a SubViewport, copied into a layer swapchain each frame. | Unreal UI compositing |
 | `src/dxr_mode_switch.*` | The eased 2D/3D switch sequence. | Unity: `DisplayXRModeSwitch` |
 | `src/displayxr_auto_convergence.*`, `src/dxr_auto_convergence_math.*` | `DisplayXRAutoConvergence`. | Unity: `DisplayXRAutoConvergence` |
 | `src/dxr_input.*` | Own session only: hand tracking (`XR_EXT_hand_tracking`, the rig chained on the joint locate) and controllers (the `displayxr_input` action set: `khr/simple_controller`, and the MX Ink stylus with `XR_LOGITECH_mx_ink_stylus_interaction`). | `DisplayXRControllers`, `DisplayXRHandTracking` |
@@ -36,6 +36,8 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/displayxr_editor*.*` | Editor only: the app manifest written (and optionally registered) on export, the rig gizmos, the add-rig menu, the project check. | `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
 | `src/dxr_platform.*` | Windows helpers: the monitor under a desktop point, pointing the runtime at Godot's GPU, the thread model check, the pictures folder. | — |
 | `src/dxr_settings.*` | Project settings helpers. | — |
+| `src/dxr_cursor_depth.*`, `src/dxr_display_zone.*` | The depth cursor's chain and footprint math (`XR_DXR_cursor_depth`), the display zone (`XR_DXR_display_zones`): engine-neutral. | Unity `displayxr_cursor_depth_math.h`, `ps_cursor_chain` |
+| `src/displayxr_features.*`, `src/displayxr_interface_features.cpp` | Both on one session path (a `dxr::LocateHook` on `locate_views`): the zone's pixel rect, the pointer, the physics footprint rays, the OS cursor; and their script API on the singleton. | Unity `DisplayXRCursorDepth` |
 | `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-runtime. | `Native/openxr` |
 
 ## On Godot's OpenXR module
@@ -53,11 +55,13 @@ The extension adds:
 
 | Hook | What it does |
 |---|---|
-| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, `XR_DXR_win32_window_binding` and `XR_DXR_atlas_capture`, all optional. Without the first three (another runtime) the wrapper does nothing. |
+| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, `XR_DXR_win32_window_binding`, `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without the first three (another runtime) the wrapper does nothing. |
 | `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found with `EnumWindows` (class `Engine`, this process). |
 | `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. |
-| `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's. |
-| `_on_process` (after `xrWaitFrame`) | Moves the window to the 3D display when the display's desktop rect is first known or changes (see Window). Every frame: follows the window size, sets the render region, locates the views for the rig node. |
+| `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's; a display zone goes in front of it. |
+| `_set_projection_layer_and_get_next_pointer` | The display zone (and its feather) on Godot's projection layer. |
+| `_on_process` (after `xrWaitFrame`) | Moves the window to the 3D display when the display's desktop rect is first known or changes (see Window). Every frame: follows the window size, sets the render region (the zone's view size while a zone is active), locates the views for the rig node. That locate also carries the depth cursor's hint, in Godot's play space: the runtime draws the cursor only for a projection layer in the locate's space. |
+| `_on_state_stopping` | The runtime draws no cursor without frames: the OS cursor comes back. |
 | `_on_event_polled` | Rendering mode and eye tracking events; `DisplayXRInterface` turns mode changes into its signals. |
 | `_get_camera_offsets` / `_get_camera_projections` | The rig node's views. |
 
@@ -108,9 +112,31 @@ does what Godot's picking does: `mouse_entered` / `mouse_exited`, a passive
 hover check when the mouse rests while the scene moves, `input_event` to the
 body a button went down on until it is released, and `_input_event`.
 
-Screen points are window pixels. While XR renders the window, Godot sizes the
-viewport to the render target without a stretch, so the mouse stays in window
-pixels while `Camera3D.project_ray_*` would read the render target's.
+Screen points are in the main viewport's 2D units, as its input events (see
+2D units below).
+
+## 2D units
+
+While XR renders the window, Godot sizes the root viewport to the render
+target every frame (`Viewport::_check_xr_size`, no 2D override, no stretch):
+its visible rect, which Controls anchor to, is in render-target pixels, while
+the OS delivers the mouse in window pixels. `DisplayXRInterface` sets the
+root's global canvas transform to window / render target each frame
+(`update_root_canvas`; the saved transform comes back at teardown), so input
+events are turned into the same units and `get_screen_transform()` maps them
+to window pixels. It changes drawing nowhere: Godot draws no 2D canvas into a
+multiview target, and the one single-view case (the own session in 2D)
+renders at the window size, a scale of 1.
+
+The render target is the swapchain on the OpenXR module path, one size for
+the session (the render region changes inside it). On the own session it is
+the mode's view size: XRInterfaceExtension has no render region in 4.8, so
+the target itself is resized, and fixed-size Controls change size with the
+mode. A display zone keeps the window's render size there (the runtime scales
+the zone's views into the zone), so turning a zone on does not rescale the UI.
+Rects that must stay put on the screen are not kept in these units: the
+zone's rect is in window pixels and `DisplayXRLocal2D.rect` in fractions of
+the window, and both are turned into the current units each frame.
 
 ## Script API and events
 
@@ -326,6 +352,13 @@ bottom first by canvas layer. The own session appends them to its
 `xrEndFrame`; on the OpenXR module path the wrapper is a composition layer
 provider. A new window size is applied after 3 stable frames.
 
+The SubViewport shows the main viewport's visible rect (its 2D units),
+stretched to its pixels. `DisplayXRLocal2D` does the same for the part of the
+canvas over its rect only, a SubViewport of the rect's window pixels, and
+submits an `XrCompositionLayerLocal2DDXR` there: the runtime composites it
+after the weave, flat, and the display is 2D under it. Local2D layers go under
+the window-space layers.
+
 ## Shutdown and loss
 
 - At quit, the shutdown callback ends the session while the rendering server
@@ -359,7 +392,10 @@ provider. A new window size is applied after 3 stable frames.
   15 frames) rather than read on `XrEventDataInteractionProfileChanged`; with
   `XR_DXR_view_rig` older than spec 4 the joints stay in LOCAL metres (no
   display-plane fallback as in the Unreal plugin).
-- Display zones (a 3D region inside a 2D window).
+- More than one display zone (each needs its own projection layer, so its own
+  viewport and rig), and the depth cursor's scene-depth source.
+- One 2D size on the own session across display modes (needs a render region
+  on XRInterfaceExtension).
 - The app manifest for Linux exports, and registering the app with the shell
   at install time.
 - Godot's separate render thread mode (DisplayXR refuses to start and the game

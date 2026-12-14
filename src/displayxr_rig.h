@@ -70,10 +70,9 @@ public:
 	// DisplayXR renders through this rig's tracker (it may not be current).
 	bool is_xr_active() const { return xr_active; }
 
-	// Stereo picking. Screen points are in the coordinates of the viewport's
-	// input events (window pixels while XR renders the main window; Camera3D's
-	// own methods use the render target's there, which is half the window in
-	// 3D). While the rig is not rendering DisplayXR's views, the plain
+	// Stereo picking. Screen points are in the viewport's 2D units, the
+	// coordinates of its input events (see DisplayXRInterface's root canvas
+	// transform). While the rig is not rendering DisplayXR's views, the plain
 	// camera's answer (every eye is the plain eye).
 	Vector3 project_stereo_ray_origin(const Vector2 &p_screen_point, Eye p_eye = EYE_CENTER) const;
 	Vector3 project_stereo_ray_normal(const Vector2 &p_screen_point, Eye p_eye = EYE_CENTER) const;
@@ -84,6 +83,9 @@ public:
 	Transform3D get_eye_transform(Eye p_eye = EYE_CENTER) const;
 	// The size of the space those screen points are in (C++ only).
 	Vector2 get_screen_size() const;
+	// The part of that space the frustums frame (C++ only): the display zone
+	// while this rig renders one, else the whole screen.
+	Rect2 get_view_canvas() const;
 
 protected:
 	static void _bind_methods();

@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "displayxr_features.h"
 #include "displayxr_input.h"
 #include "dxr_mode_switch.h"
 #include "dxr_overlay_win32.h"
@@ -138,6 +139,38 @@ public:
 	// This frame's window layers, bottom first.
 	void collect_window_layers(std::vector<dxr::WindowLayerSource> &r_sources) const;
 
+	// --- Depth-aware cursor, display zone, Local2D (displayxr_interface_features.cpp).
+	enum CursorDepthSource {
+		CURSOR_DEPTH_SOURCE_AUTO = DisplayXRFeatures::CURSOR_SOURCE_AUTO,
+		CURSOR_DEPTH_SOURCE_MEASURED = DisplayXRFeatures::CURSOR_SOURCE_MEASURED,
+		CURSOR_DEPTH_SOURCE_PHYSICS = DisplayXRFeatures::CURSOR_SOURCE_PHYSICS,
+	};
+	enum CursorDepthState {
+		CURSOR_DEPTH_OFF = DisplayXRFeatures::CURSOR_OFF,
+		CURSOR_DEPTH_UNSUPPORTED = DisplayXRFeatures::CURSOR_UNSUPPORTED,
+		CURSOR_DEPTH_IDLE = DisplayXRFeatures::CURSOR_IDLE,
+		CURSOR_DEPTH_ON_GLASS = DisplayXRFeatures::CURSOR_ON_GLASS,
+		CURSOR_DEPTH_LIFTED = DisplayXRFeatures::CURSOR_LIFTED,
+	};
+	void set_cursor_depth_enabled(bool p_enabled);
+	bool is_cursor_depth_enabled() const;
+	void set_cursor_depth_source(CursorDepthSource p_source);
+	CursorDepthSource get_cursor_depth_source() const;
+	void set_cursor_depth_hit_point(const Vector3 &p_world_point);
+	void clear_cursor_depth_hit_point();
+	PackedVector3Array get_cursor_depth_footprint_rays() const;
+	CursorDepthState get_cursor_depth_state() const;
+	void set_display_zone(const Rect2 &p_rect, float p_feather = 0.0f);
+	void clear_display_zone();
+	Rect2 get_display_zone() const;
+	bool is_display_zone_active() const;
+	// The part of the main viewport the 3D views fill: the zone while one is
+	// active (for the rig's stereo picking). False: the whole viewport.
+	bool get_view_canvas(Rect2 &r_rect) const;
+	// DisplayXRLocal2D layers can be drawn.
+	bool are_local_2d_layers_active() const;
+	// ---
+
 	// Moves the game window to the 3D display and makes it fullscreen, as the
 	// project settings say, when the display's desktop position differs from
 	// r_placed (the one last acted on; updated).
@@ -153,6 +186,9 @@ protected:
 private:
 	static DisplayXRInterface *singleton;
 
+	static void bind_feature_methods();
+	const DisplayXRFeatures &active_features() const;
+
 	bool check_renderer() const;
 	bool initialize_on_openxr_module(DisplayXROpenXRExtension *p_extension);
 	// Common to both paths once the session runs.
@@ -163,6 +199,12 @@ private:
 	void apply_queued_requests();
 	// Advances the smooth 2D/3D switch (real time) and sends its request.
 	void update_mode_switch();
+	// While the main window renders XR, Godot sizes its viewport to the
+	// render target without a stretch, but mouse events stay in window
+	// pixels. A global canvas transform of window / render target brings
+	// them into the viewport's 2D units, which Controls, DisplayXRWindowUI
+	// and the rig's screen points use. Put back when XR stops.
+	void update_root_canvas(bool p_active);
 	String default_atlas_prefix() const;
 	// What the script API reads: the plugin's own session and views, or the
 	// ones the OpenXR wrapper follows.
@@ -185,6 +227,7 @@ private:
 	dxr::SwapchainD3D12 swapchain;
 	dxr::WindowLayers window_layers;
 	DisplayXRInput input; // hands and controllers (own session only)
+	DisplayXRFeatures features; // depth cursor, display zone, Local2D layers
 	std::vector<DisplayXRWindowUI *> window_uis;
 	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame
 	std::vector<const XrCompositionLayerBaseHeader *> frame_layers; // reused each frame
@@ -214,6 +257,8 @@ private:
 	dxr::ModeSwitch mode_switch;
 	uint64_t mode_switch_ticks_usec = 0;
 	int mode_requested = -1;
+	bool root_canvas_set = false;
+	Transform2D root_canvas_saved; // the root's own global canvas transform
 	int queued_eye_tracking_mode = -1;
 
 	// Render target. Recreated when the window size or the mode changes.
@@ -246,3 +291,5 @@ private:
 
 VARIANT_ENUM_CAST(DisplayXRInterface::EyeTrackingMode);
 VARIANT_ENUM_CAST(DisplayXRInterface::ModeRequestDenial);
+VARIANT_ENUM_CAST(DisplayXRInterface::CursorDepthSource);
+VARIANT_ENUM_CAST(DisplayXRInterface::CursorDepthState);

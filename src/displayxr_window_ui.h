@@ -11,6 +11,9 @@
 // node's disparity (dxr_window_layers.h). The node itself stays in the main
 // viewport, so its Controls get input exactly as in any CanvasLayer. Without
 // DisplayXR it is an ordinary CanvasLayer.
+//
+// DisplayXRLocal2D (displayxr_local_2d.h) is the same node for a rect of the
+// window, drawn flat as a Local2D layer.
 
 #pragma once
 
@@ -21,6 +24,8 @@
 #include <godot_cpp/classes/viewport.hpp>
 
 namespace godot {
+
+class DisplayXRInterface;
 
 class DisplayXRWindowUI : public CanvasLayer {
 	GDCLASS(DisplayXRWindowUI, CanvasLayer);
@@ -42,17 +47,27 @@ protected:
 	static void _bind_methods();
 	void _notification(int p_what);
 
+	// What DisplayXRLocal2D changes.
+	// The layer can be drawn now.
+	virtual bool can_layer(const DisplayXRInterface &p_xr) const;
+	// The part of the canvas the image shows (tree viewport units) and the
+	// image's size in pixels. Called each frame while layered.
+	virtual void get_canvas_region(Rect2 &r_canvas, Vector2i &r_pixels);
+	// The layer's kind and placement.
+	virtual void fill_source(dxr::WindowLayerSource &r_source) const;
+
+	Viewport *tree_viewport = nullptr; // the one the layer is in, from the tree
+	float resolution_scale = 1.0f;
+
 private:
 	void update_layering();
 	void set_layered(bool p_layered);
 	void update_viewport_size(bool p_now);
 
-	Viewport *tree_viewport = nullptr; // the one the layer is in, from the tree
 	SubViewport *viewport = nullptr; // ours, while layered
 	RID viewport_texture;
 	bool layered = false;
 	float disparity = 0.0f;
-	float resolution_scale = 1.0f;
 
 	// A new window size is applied once it has held for a few frames, so a
 	// window drag does not reallocate the viewport and the layer every frame.

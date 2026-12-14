@@ -1,12 +1,15 @@
 // Copyright 2026, The DisplayXR Project
 // SPDX-License-Identifier: Apache-2.0
 //
-// Window-space UI layers (XrCompositionLayerWindowSpaceDXR).
+// Window-space UI layers (XrCompositionLayerWindowSpaceDXR) and Local2D
+// layers (XrCompositionLayerLocal2DDXR).
 //
 // Each DisplayXRWindowUI renders its canvas into a viewport of its own. Every
 // frame, after Godot has drawn, that viewport's texture is copied into an
 // OpenXR swapchain of the same size, and the runtime composites the image
 // over the 3D views, across the whole window, at the node's disparity.
+// A DisplayXRLocal2D does the same for a rect of the window: the runtime
+// composites it flat, after the weave, and the display is 2D there.
 //
 // The swapchains are made here with plain OpenXR calls on the active session
 // (the plugin's own, or Godot's OpenXR module's), so their images can be
@@ -17,6 +20,9 @@
 
 #include "dxr_common.h"
 
+#include <openxr/XR_DXR_local_3d_zone.h>
+
+#include <godot_cpp/variant/rect2i.hpp>
 #include <godot_cpp/variant/rid.hpp>
 #include <godot_cpp/variant/vector2i.hpp>
 
@@ -54,12 +60,18 @@ using LayerSwapchainFactory = std::function<std::unique_ptr<LayerSwapchain>(uint
 // A one-layer 8-bit RGBA swapchain on p_session for Godot's graphics API.
 std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height);
 
-// What a DisplayXRWindowUI hands over each frame.
+// What a DisplayXRWindowUI (or DisplayXRLocal2D) hands over each frame.
 struct WindowLayerSource {
+	enum Kind {
+		WINDOW_SPACE, // over the 3D views, across the window, at a disparity
+		LOCAL_2D, // flat, after the weave, at a rect (XR_DXR_local_3d_zone)
+	};
 	uint64_t id = 0; // the node's instance id
+	Kind kind = WINDOW_SPACE;
 	godot::RID texture; // RenderingServer texture of its viewport
 	godot::Vector2i size;
 	float disparity = 0.0f; // fraction of the window width; 0 = screen depth
+	godot::Rect2i rect; // LOCAL_2D: where, in client-window pixels
 	int order = 0; // its canvas layer: higher draws on top
 };
 
@@ -79,7 +91,8 @@ public:
 	// does not reach render() submits none.
 	void begin_frame() { submitted.clear(); }
 
-	// The layers render() filled this frame, bottom first.
+	// The layers render() filled this frame, bottom first: Local2D layers,
+	// then window-space layers (the runtime's order after the projection).
 	uint32_t get_count() const { return (uint32_t)submitted.size(); }
 	const XrCompositionLayerBaseHeader *const *get_layers() const { return submitted.data(); }
 
@@ -94,6 +107,7 @@ private:
 		bool acquired = false;
 		bool failed = false; // no swapchain could be made at this size
 		XrCompositionLayerWindowSpaceDXR info = {};
+		XrCompositionLayerLocal2DDXR local_2d = {};
 	};
 	struct Retired {
 		std::unique_ptr<LayerSwapchain> swapchain;
@@ -104,6 +118,8 @@ private:
 	static constexpr uint32_t RETIRE_FRAMES = 4;
 
 	static bool is_drawable(const WindowLayerSource &p_source);
+	// The acquire, copy and fill of one kind of layer.
+	void render_kind(const std::vector<WindowLayerSource> &p_sources, WindowLayerSource::Kind p_kind);
 	Layer *find(uint64_t p_id);
 	// A layer for the source, with a swapchain of its size (none if that
 	// failed).

@@ -115,6 +115,8 @@ void DisplayXRInterface::_bind_methods() {
 	BIND_ENUM_CONSTANT(DENIED_RELAY_OWNS_MODE);
 	BIND_ENUM_CONSTANT(DENIED_TOO_FEW_VIEWS);
 	BIND_ENUM_CONSTANT(DENIED_WINDOW_HIDDEN);
+
+	bind_feature_methods();
 }
 
 void DisplayXRInterface::register_project_settings() {
@@ -123,6 +125,7 @@ void DisplayXRInterface::register_project_settings() {
 	dxr::add_setting(SETTING_DISABLE_VSYNC, true);
 	dxr::add_setting(SETTING_PER_MONITOR_DPI, true);
 	dxr::add_setting(SETTING_MODE_SWITCH_SECONDS, DEFAULT_MODE_SWITCH_SECONDS, PROPERTY_HINT_RANGE, "0,2,0.01,suffix:s");
+	DisplayXRFeatures::register_project_settings();
 }
 
 StringName DisplayXRInterface::_get_name() const {
@@ -210,10 +213,12 @@ bool DisplayXRInterface::_initialize() {
 		return false;
 	}
 
-	// Hands and controllers: their optional extensions.
-	std::vector<const char *> input_extensions;
-	input.add_instance_extensions(runtime.get_proc_addr_func(), input_extensions);
-	if (!session.init_instance(runtime, dxr::get_setting("application/config/name", String()), input_extensions)) {
+	// Optional extensions: hands and controllers, the depth cursor, display
+	// zones and Local2D layers, each enabled only if the runtime offers it.
+	std::vector<const char *> optional_extensions;
+	input.add_instance_extensions(runtime.get_proc_addr_func(), optional_extensions);
+	const DisplayXRFeatures::Extensions feature_extensions = DisplayXRFeatures::pick_extensions(runtime.get_proc_addr_func(), optional_extensions);
+	if (!session.init_instance(runtime, dxr::get_setting("application/config/name", String()), optional_extensions)) {
 		teardown();
 		return false;
 	}
@@ -247,6 +252,7 @@ bool DisplayXRInterface::_initialize() {
 		return false;
 	}
 #endif
+	features.attach(&session, &frame_views, feature_extensions);
 
 	add_rig_tracker(StringName("head"));
 	// Hands and controllers: action set, bindings, attach, trackers.
@@ -327,6 +333,8 @@ void DisplayXRInterface::_uninitialize() {
 }
 
 void DisplayXRInterface::teardown() {
+	update_root_canvas(false);
+	features.detach(initialized);
 	if (swapchain.is_valid() || session.get_session() != XR_NULL_HANDLE) {
 		dxr::wait_queue_idle(d3d_device, d3d_queue);
 	}
@@ -450,7 +458,11 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	}
 
 	// A 2x1 3D mode renders each eye at half width and half height; a 2D mode
-	// renders view 0 alone, at the window size.
+	// renders view 0 alone, at the window size. A display zone keeps this size:
+	// the main viewport's 2D units are the render target's (Godot sizes it to
+	// it), and without a render region (XRInterfaceExtension has none) a
+	// zone-sized target would rescale every Control while the zone is on. The
+	// zone's views are framed to the zone and the runtime scales them into it.
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
 	const Size2i size(layout.width, layout.height);
 	const uint32_t views_wanted = layout.views;
@@ -597,11 +609,35 @@ void DisplayXRInterface::fall_back_to_2d(const char *p_why) {
 	callable_mp(this, &DisplayXRInterface::teardown).call_deferred();
 }
 
+void DisplayXRInterface::update_root_canvas(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	const Vector2 units = root->get_visible_rect().size;
+	const Vector2 pixels = Vector2(root->get_size());
+	if (p_active && root->is_using_xr() && units.x > 0.0f && units.y > 0.0f && pixels.x > 0.0f && pixels.y > 0.0f) {
+		if (!root_canvas_set) {
+			root_canvas_saved = root->get_global_canvas_transform();
+			root_canvas_set = true;
+		}
+		const Transform2D to_window = Transform2D().scaled(pixels / units);
+		if (root->get_global_canvas_transform() != to_window) {
+			root->set_global_canvas_transform(to_window);
+		}
+	} else if (root_canvas_set) {
+		root_canvas_set = false;
+		root->set_global_canvas_transform(root_canvas_saved);
+	}
+}
+
 void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
 	}
 	update_mode_switch();
+	update_root_canvas(true);
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -614,6 +650,7 @@ void DisplayXRInterface::_process() {
 		handle_events();
 		session.poll_display_info();
 		place_window_on_display(session.get_display_info(), window_placed);
+		features.begin_frame();
 		if (session.is_lost()) {
 			frame_views.clear();
 		} else {
@@ -623,7 +660,7 @@ void DisplayXRInterface::_process() {
 			}
 			update_render_target(false);
 			dxr::LocatedFrame located;
-			if (session.is_session_running() && session.wait_frame() && session.locate_views(rig, located)) {
+			if (session.is_session_running() && session.wait_frame() && session.locate_views(rig, located, 0, &features)) {
 				frame_views.set(located);
 				// Hands and controllers, at the views' time and with their rig.
 				input.update(session, rig);
@@ -714,6 +751,7 @@ void DisplayXRInterface::_end_frame() {
 	}
 
 	XrCompositionLayerProjection layer = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+	layer.next = features.chain_projection_layer(nullptr);
 	layer.space = session.get_space();
 	layer.viewCount = 2;
 	layer.views = proj_views;

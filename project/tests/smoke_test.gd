@@ -104,8 +104,9 @@ func add_pick_target() -> void:
 	# centre of the window. Godot turns its own object picking off in stereo;
 	# the rig's picking takes over.
 	var rig: DisplayXRRig = get_viewport().get_camera_3d()
-	# Input events are in window pixels while XR renders the window.
-	pick_point = Vector2(get_window().size) * 0.5
+	# Rig screen points are in the viewport's 2D units. While XR renders the
+	# window, the root canvas transform maps the mouse (window pixels) to them.
+	pick_point = get_viewport().get_visible_rect().size * 0.5
 	var point := rig.project_stereo_position(pick_point, 0.6)
 	var back := rig.unproject_stereo_position(point)
 	if back.distance_to(pick_point) > 0.5:
@@ -137,12 +138,14 @@ func print_pick_state() -> void:
 
 
 func click_pick_target() -> void:
-	# A frame later than the body: it is in the physics space by now.
+	# A frame later than the body: it is in the physics space by now. Sent in
+	# window pixels, as the mouse does, at the window's centre.
+	var at := Vector2(get_window().size) * 0.5
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true
-	click.position = pick_point
-	click.global_position = pick_point
+	click.position = at
+	click.global_position = at
 	get_viewport().push_input(click)
 
 

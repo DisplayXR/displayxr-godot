@@ -65,3 +65,14 @@ First version.
   with `exe_path` and its icons, as the Unity plugin's *Register with
   DisplayXR*. A file there that points at another existing executable is
   left alone.
+- Depth-aware cursor (`XR_DXR_cursor_depth`): the runtime draws the mouse
+  cursor in stereo just in front of the content under it (Auto, Measured or
+  Physics source, or a hit point from script), and the OS cursor is hidden
+  while it does. Project settings `displayxr/cursor_depth/*`.
+- Display zone (`XR_DXR_display_zones`): `set_display_zone()` puts the 3D
+  views in one rect of the window (window pixels), with an optional soft edge.
+- `DisplayXRLocal2D`: a `CanvasLayer` shown flat in a rect of the window
+  (fractions of the window) as an `XR_DXR_local_3d_zone` Local2D layer.
+- While XR renders the window, the root's canvas transform maps the mouse to
+  the main viewport's 2D units (the render target's), so `DisplayXRWindowUI`
+  Controls take clicks in 3D and the rig's screen points match the mouse.

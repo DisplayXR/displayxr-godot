@@ -20,7 +20,6 @@
 #include <godot_cpp/classes/input_event_screen_touch.hpp>
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
 #include <godot_cpp/classes/viewport.hpp>
-#include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/world3d.hpp>
 #include <godot_cpp/core/object.hpp>
 
@@ -72,19 +71,20 @@ T *get_instance(ObjectID p_id) {
 // ---------------------------------------------------------------------------
 
 Vector2 DisplayXRRig::get_screen_size() const {
-	// The space input events come in. While XR renders a window, Godot sizes
-	// its viewport to the render target (half the window in 3D) without a
-	// stretch, so the mouse stays in window pixels: the views span the window.
+	// The viewport's 2D units, which input events are in: while XR renders the
+	// main window, DisplayXRInterface keeps its global canvas transform at
+	// window / render target, so the mouse is in these units too.
 	const Viewport *viewport = is_inside_tree() ? get_viewport() : nullptr;
-	if (!viewport) {
-		return Vector2();
+	return viewport ? viewport->get_visible_rect().size : Vector2();
+}
+
+Rect2 DisplayXRRig::get_view_canvas() const {
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	Rect2 zone;
+	if (xr_active && xr && is_current() && xr->get_view_canvas(zone)) {
+		return zone;
 	}
-	if (viewport->is_using_xr()) {
-		if (const Window *window = Object::cast_to<Window>(viewport)) {
-			return Vector2(window->get_size());
-		}
-	}
-	return viewport->get_visible_rect().size;
+	return Rect2(Vector2(), get_screen_size());
 }
 
 bool DisplayXRRig::get_frustum(Eye p_eye, dxr::EyeFrustum &r_frustum) const {
@@ -130,18 +130,18 @@ Vector3 DisplayXRRig::project_stereo_ray_origin(const Vector2 &p_screen_point, E
 Vector3 DisplayXRRig::project_stereo_ray_normal(const Vector2 &p_screen_point, Eye p_eye) const {
 	dxr::EyeFrustum frustum;
 	ERR_FAIL_COND_V_MSG(!get_frustum(p_eye, frustum), Vector3(0, 0, -1), "The rig is not inside the scene tree.");
-	const Vector2 size = get_screen_size();
-	const Vector3 direction = dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y));
+	const Rect2 canvas = get_view_canvas();
+	const Vector3 direction = dxr::frustum_direction(frustum, (p_screen_point - canvas.position) / canvas.size);
 	return get_eye_world_transform(frustum).basis.xform(direction).normalized();
 }
 
 Vector3 DisplayXRRig::project_stereo_position(const Vector2 &p_screen_point, float p_z_depth, Eye p_eye) const {
 	dxr::EyeFrustum frustum;
 	ERR_FAIL_COND_V_MSG(!get_frustum(p_eye, frustum), Vector3(), "The rig is not inside the scene tree.");
-	const Vector2 size = get_screen_size();
+	const Rect2 canvas = get_view_canvas();
 	// The direction has z = -1: scaled by the depth, a point on the plane at
 	// that distance in front of the eye.
-	const Vector3 direction = dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y));
+	const Vector3 direction = dxr::frustum_direction(frustum, (p_screen_point - canvas.position) / canvas.size);
 	return get_eye_world_transform(frustum).xform(direction * p_z_depth);
 }
 
@@ -153,7 +153,8 @@ Vector2 DisplayXRRig::unproject_stereo_position(const Vector3 &p_world_point, Ey
 	if (!dxr::frustum_project(frustum, eye_space, uv)) {
 		return Vector2(); // at or behind the eye: see is_stereo_position_behind()
 	}
-	return uv * get_screen_size();
+	const Rect2 canvas = get_view_canvas();
+	return canvas.position + uv * canvas.size;
 }
 
 bool DisplayXRRig::is_stereo_position_behind(const Vector3 &p_world_point, Eye p_eye) const {
@@ -332,9 +333,9 @@ bool DisplayXRRig::pick(const Vector2 &p_screen_point, PickHit &r_hit) {
 	if (!space) {
 		return false;
 	}
-	const Vector2 size = get_screen_size();
+	const Rect2 canvas = get_view_canvas();
 	const Transform3D eye = get_eye_world_transform(frustum);
-	const Vector3 direction = eye.basis.xform(dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y))).normalized();
+	const Vector3 direction = eye.basis.xform(dxr::frustum_direction(frustum, (p_screen_point - canvas.position) / canvas.size)).normalized();
 	ray_query->set_from(eye.origin);
 	ray_query->set_to(eye.origin + direction * get_far());
 	if (!ray_excluded.is_empty()) {

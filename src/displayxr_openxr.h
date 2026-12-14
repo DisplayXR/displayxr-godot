@@ -16,7 +16,11 @@
 //                   render region to the window x the mode's view scale,
 //                   locates the views for the rig node
 //   events          rendering mode events, turned into the interface's signals
-//   layers          DisplayXRWindowUI canvases as window-space layers
+//   layers          DisplayXRWindowUI canvases as window-space layers,
+//                   DisplayXRLocal2D canvases as Local2D layers
+//   features        the depth-aware cursor and the display zone
+//                   (DisplayXRFeatures): the zone on both xrLocateViews and
+//                   on the projection layer
 //
 // The rig node (DisplayXRCamera / DisplayXRDisplay) is an XRCamera3D bound
 // to RIG_TRACKER. Godot asks the wrapper for that tracker's views, so the
@@ -24,6 +28,7 @@
 
 #pragma once
 
+#include "displayxr_features.h"
 #include "dxr_overlay_win32.h"
 #include "dxr_session.h"
 #include "dxr_views.h"
@@ -62,6 +67,8 @@ public:
 	uint64_t _get_composition_layer(int32_t p_index) override;
 	int32_t _get_composition_layer_order(int32_t p_index) override;
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
+	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
+	void _on_state_stopping() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
@@ -71,6 +78,9 @@ public:
 	// DisplayXRWindowUI layers can be drawn (window binding on, a renderer
 	// the copy supports).
 	bool can_draw_window_layers() const { return is_active() && window_layers.has_factory(); }
+	// DisplayXRLocal2D layers too (XR_DXR_local_3d_zone on the instance).
+	bool can_draw_local_2d_layers() const { return can_draw_window_layers() && features.has_local_2d(); }
+	const DisplayXRFeatures &get_features() const { return features; }
 	dxr::Session &get_session() { return session; }
 	const dxr::Session &get_session() const { return session; }
 	const dxr::FrameViews &get_views() const { return frame_views; }
@@ -96,6 +106,10 @@ private:
 	bool ext_view_rig = false;
 	bool ext_window_binding = false;
 	bool ext_atlas_capture = false;
+	bool ext_cursor_depth = false;
+	bool ext_local_3d_zone = false;
+	bool ext_display_zones = false;
+	DisplayXRFeatures::Extensions feature_extensions; // with versions, at session creation
 
 	StringName rig_tracker;
 	dxr::Session session;
@@ -106,6 +120,7 @@ private:
 	dxr::RigParams rig;
 	dxr::RigChain godot_locate_chain; // chained on Godot's xrLocateViews
 	dxr::FrameViews frame_views;
+	DisplayXRFeatures features;
 	Size2i render_size = Size2i(0, 0);
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
 

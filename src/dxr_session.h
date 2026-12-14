@@ -151,13 +151,28 @@ struct SessionEvent {
 	int32_t reason = 0;
 };
 
+// Extra structs on the xrLocateViews call of locate_views() (the cursor
+// depth hint, a display zone), so features stay in their own files.
+class LocateHook {
+public:
+	// Puts structs in front of r_locate.next and r_state.next (kept valid
+	// until after_locate) and may change r_locate.space.
+	virtual void before_locate(XrViewLocateInfo &r_locate, XrViewState &r_state) = 0;
+	// p_located: the call succeeded, so the output structs are filled.
+	virtual void after_locate(bool p_located) = 0;
+
+protected:
+	~LocateHook() = default;
+};
+
 class Session {
 public:
 	~Session() { shutdown(); }
 
 	// Instance, system and display info. No graphics yet. p_optional: more
 	// extensions to enable, each only if the runtime offers it (hands and
-	// controllers, dxr_input.h).
+	// controllers, cursor depth, display zones; their users check the version
+	// with extension_version()).
 	bool init_instance(const Runtime &p_runtime, const godot::String &p_app_name,
 			const std::vector<const char *> &p_optional = std::vector<const char *>());
 
@@ -191,9 +206,9 @@ public:
 	bool end_frame(const XrCompositionLayerBaseHeader *const *p_layers, uint32_t p_layer_count);
 
 	// Locates the two views for the frame's predicted display time (or
-	// p_display_time) with the rig chained. Returns false when the views
-	// could not be located.
-	bool locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime p_display_time = 0);
+	// p_display_time) with the rig chained, and p_hook's structs. Returns
+	// false when the views could not be located.
+	bool locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime p_display_time = 0, LocateHook *p_hook = nullptr);
 	// Fills r_chain for p_rig and returns the struct to chain on
 	// XrViewLocateInfo::next (its own next is p_next).
 	const void *build_rig_chain(const RigParams &p_rig, RigChain &r_chain, const void *p_next = nullptr) const;

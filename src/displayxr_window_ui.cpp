@@ -74,9 +74,13 @@ void DisplayXRWindowUI::_notification(int p_what) {
 	}
 }
 
+bool DisplayXRWindowUI::can_layer(const DisplayXRInterface &p_xr) const {
+	return p_xr.are_window_layers_active();
+}
+
 void DisplayXRWindowUI::update_layering() {
 	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
-	const bool want = xr && xr->are_window_layers_active();
+	const bool want = xr && can_layer(*xr);
 	if (want != layered) {
 		set_layered(want);
 	} else if (layered) {
@@ -104,14 +108,35 @@ void DisplayXRWindowUI::set_layered(bool p_layered) {
 	viewport->set_update_mode(layered ? SubViewport::UPDATE_ALWAYS : SubViewport::UPDATE_DISABLED);
 }
 
+void DisplayXRWindowUI::get_canvas_region(Rect2 &r_canvas, Vector2i &r_pixels) {
+	// The whole canvas, at the window's pixel size.
+	r_canvas = Rect2(Vector2(), tree_viewport->get_visible_rect().size);
+	r_pixels = Vector2i((Vector2(get_window()->get_size()) * resolution_scale).round().max(Vector2(1, 1)));
+}
+
+void DisplayXRWindowUI::fill_source(dxr::WindowLayerSource &r_source) const {
+	r_source.kind = dxr::WindowLayerSource::WINDOW_SPACE;
+	r_source.disparity = disparity;
+	r_source.rect = Rect2i();
+}
+
 void DisplayXRWindowUI::update_viewport_size(bool p_now) {
 	// Controls lay out in the main viewport's units (they belong to it), and
 	// the image is drawn at the window's pixel size.
-	const Window *window = get_window();
-	const Vector2i logical(tree_viewport->get_visible_rect().size.round());
-	const Vector2i pixels((Vector2(window->get_size()) * resolution_scale).round().max(Vector2(1, 1)));
+	Rect2 canvas;
+	Vector2i pixels;
+	get_canvas_region(canvas, pixels);
+	const Vector2i logical(canvas.size.round().max(Vector2(1, 1)));
 	if (viewport->get_size_2d_override() != logical) {
 		viewport->set_size_2d_override(logical);
+	}
+	// The region's corner at the image's; the scale undoes the rounding of
+	// the override, so the region fills the image exactly. Identity for the
+	// whole canvas.
+	const Vector2 fit(canvas.size.x > 0.0f ? logical.x / canvas.size.x : 1.0f, canvas.size.y > 0.0f ? logical.y / canvas.size.y : 1.0f);
+	const Transform2D canvas_transform = Transform2D(0.0f, -canvas.position).scaled(fit);
+	if (viewport->get_global_canvas_transform() != canvas_transform) {
+		viewport->set_global_canvas_transform(canvas_transform);
 	}
 	if (pixels == viewport->get_size()) {
 		pending_frames = 0;
@@ -134,8 +159,8 @@ bool DisplayXRWindowUI::get_layer_source(dxr::WindowLayerSource &r_source) const
 	r_source.id = get_instance_id();
 	r_source.texture = viewport_texture;
 	r_source.size = viewport->get_size();
-	r_source.disparity = disparity;
 	r_source.order = get_layer();
+	fill_source(r_source);
 	return true;
 }
 

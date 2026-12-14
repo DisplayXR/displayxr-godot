@@ -410,7 +410,7 @@ void DisplayXRAutoConvergence::refresh_model() {
 	front_cap_percent = 100.0f * cap_front;
 	behind_cap_percent = 100.0f * cap_behind;
 
-	const Vector2 size = rig->get_screen_size();
+	const Vector2 size = rig->get_view_canvas().size;
 	const float aspect = size.y > 0.0f && size.x / size.y > 0.01f ? size.x / size.y : 16.0f / 9.0f;
 	const float tan_half_h = std::tan(rig->get_vertical_fov() * 0.5f * (float)(Math::PI / 180.0)) * aspect;
 	k = ac::disparity_scale(ac::NOMINAL_IPD_M, tan_half_h);
@@ -466,7 +466,9 @@ void DisplayXRAutoConvergence::feed(float p_screen_q) {
 
 bool DisplayXRAutoConvergence::measure_rays(float &r_screen_q) {
 	r_screen_q = 0.0f;
-	const Vector2 size = rig->get_screen_size();
+	// The grid spans what the views frame: the display zone, if there is one.
+	const Rect2 canvas = rig->get_view_canvas();
+	const Vector2 size = canvas.size;
 	if (size.x <= 0.0f || size.y <= 0.0f) {
 		return false;
 	}
@@ -497,7 +499,7 @@ bool DisplayXRAutoConvergence::measure_rays(float &r_screen_q) {
 		const float v = (r + 0.5f) / rows; // 0 = bottom
 		for (int c = 0; c < cols; c++) {
 			const float u = (c + 0.5f) / cols;
-			const Vector3 direction = rig->project_stereo_ray_normal(Vector2(u * size.x, (1.0f - v) * size.y), DisplayXRRig::EYE_CENTER);
+			const Vector3 direction = rig->project_stereo_ray_normal(canvas.position + Vector2(u * size.x, (1.0f - v) * size.y), DisplayXRRig::EYE_CENTER);
 			ray_query->set_to(origin + direction * raycast_max_distance);
 			float q = 0.0f; // a miss is sky
 			if (space->intersect_ray_into(ray_query, ray_result)) {

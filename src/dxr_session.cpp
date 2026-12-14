@@ -832,7 +832,7 @@ const void *Session::build_rig_chain(const RigParams &p_rig, RigChain &r_chain, 
 	return &display_rig;
 }
 
-bool Session::locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime p_display_time) {
+bool Session::locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime p_display_time, LocateHook *p_hook) {
 	const XrTime display_time = p_display_time != 0 ? p_display_time : frame_state.predictedDisplayTime;
 	if (!running || lost || display_time == 0 || space == XR_NULL_HANDLE) {
 		return false;
@@ -853,10 +853,16 @@ bool Session::locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime
 	raw.next = &eye_state;
 	XrViewState view_state = { XR_TYPE_VIEW_STATE };
 	view_state.next = &raw;
+	if (p_hook) {
+		p_hook->before_locate(locate, view_state);
+	}
 
 	XrView views[2] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
 	uint32_t count = 0;
 	XrResult result = xrLocateViews_(session, &locate, &view_state, 2, &count, views);
+	if (p_hook) {
+		p_hook->after_locate(XR_SUCCEEDED(result) && count > 0);
+	}
 	if (XR_FAILED(result) || count == 0) {
 		static int failures = 0;
 		if (failures++ < 5) {

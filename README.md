@@ -15,10 +15,13 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 - [Scene setup](#scene-setup)
 - [Project check](#project-check)
 - [Script API](#script-api)
+- [Depth-aware cursor](#depth-aware-cursor)
+- [Display zone](#display-zone)
+- [Local2D layers](#local2d-layers)
 - [Hands and controllers](#hands-and-controllers)
-- [Project settings](#project-settings)
 - [Stereo shaders](#stereo-shaders)
 - [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell)
+- [Project settings](#project-settings)
 - [Sample project](#sample-project)
 - [Running without a 3D display](#running-without-a-3d-display)
 - [Limitations](#limitations)
@@ -198,8 +201,9 @@ and `_input_event`. Turn `stereo_object_picking` off to leave picking to
 Godot.
 
 For your own rays, the rig nodes have stereo versions of the `Camera3D`
-methods. Screen points are in window pixels (the mouse position); `eye` is
-`DisplayXRRig.EYE_CENTER` (default), `EYE_LEFT` or `EYE_RIGHT`:
+methods. Screen points are in the main viewport's 2D units, as input events
+are (see [2D units](#2d-units)); `eye` is `DisplayXRRig.EYE_CENTER` (default),
+`EYE_LEFT` or `EYE_RIGHT`:
 
 | Method | Returns |
 |---|---|
@@ -211,8 +215,8 @@ methods. Screen points are in window pixels (the mouse position); `eye` is
 | `get_eye_transform(eye)` | The eye's pose in the world. |
 
 While DisplayXR is not running they give the plain camera's answer.
-`Camera3D.project_ray_*` is off while XR renders the window: Godot sizes the
-viewport to the render target but leaves the mouse in window pixels.
+`Camera3D.project_ray_*` know nothing of the eyes' frusta while XR renders the
+window; use the stereo versions.
 
 ### Auto convergence
 
@@ -255,6 +259,26 @@ the 3D views across the whole window. Its Controls get input as in any
 
 `is_layered()` is `true` while the runtime draws it. Without DisplayXR it is
 an ordinary `CanvasLayer`.
+
+### 2D units
+
+Godot sizes an XR viewport to its render target, so while DisplayXR runs the
+main viewport's 2D units (its visible rect, which Controls anchor to) are the
+render target's pixels, not the window's. The plugin sets the root's canvas
+transform to window / render target, so mouse events arrive in those units
+too, and `get_viewport().get_screen_transform()` turns them into window
+pixels.
+
+- On Godot's OpenXR module path the render target is the swapchain, which
+  keeps one size for the session.
+- On the plugin's own session it is the view size of the display mode: the
+  window in 2D, half of it in 3D on a display with two views side by side.
+  Controls with a fixed size then show larger in 3D than in 2D. Anchor them,
+  or scale them from the viewport's size.
+
+A display zone changes neither. The zone's rect is in window pixels and a
+`DisplayXRLocal2D` rect in fractions of the window, so both stay put on the
+screen when the units change.
 
 ### Editor gizmos
 
@@ -358,6 +382,68 @@ func _ready() -> void:
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
 | `session_stopped` | The runtime stopped the session. |
 | `session_lost` | The session was lost; the game continues in 2D. |
+| `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
+
+## Depth-aware cursor
+
+With `XR_DXR_cursor_depth` (runtime spec 5 or later), the runtime draws the
+mouse cursor in stereo, just in front of the content under it, while that
+content pops out of the display; elsewhere the OS cursor stays the cursor.
+Turn it on with `displayxr/cursor_depth/enabled` or from script:
+
+```gdscript
+var xr := DisplayXRInterface.get_singleton()
+xr.set_cursor_depth_enabled(true)
+xr.set_cursor_depth_source(DisplayXRInterface.CURSOR_DEPTH_SOURCE_PHYSICS)
+```
+
+| Source | Depth under the cursor |
+|---|---|
+| `CURSOR_DEPTH_SOURCE_AUTO` | Measured by the runtime (spec 7+), except in a display zone, where it is Physics. |
+| `CURSOR_DEPTH_SOURCE_MEASURED` | The runtime matches the two rendered views under the cursor (spec 7+). |
+| `CURSOR_DEPTH_SOURCE_PHYSICS` | Rays from both eyes through the cursor footprint against the 3D bodies in the current DisplayXR rig's world (`displayxr/cursor_depth/collision_mask`). |
+
+`set_cursor_depth_hit_point(world_point)` / `clear_cursor_depth_hit_point()`
+give the content point yourself for the next frame (call them every frame);
+`get_cursor_depth_footprint_rays()` returns the rays to test against.
+`get_cursor_depth_state()` says what happened on the last frame (`OFF`,
+`UNSUPPORTED`, `IDLE`, `ON_GLASS`, `LIFTED`). While the runtime draws the
+cursor the plugin sets the mouse mode to hidden (`displayxr/cursor_depth/hide_os_cursor`)
+and puts it back as soon as the runtime stops drawing, the session ends, or
+the feature is turned off.
+
+## Display zone
+
+With `XR_DXR_display_zones`, the 3D views can fill one rect of the window
+instead of all of it; the rest of the window shows only `DisplayXRLocal2D` and
+`DisplayXRWindowUI` layers.
+
+```gdscript
+var xr := DisplayXRInterface.get_singleton()
+xr.set_display_zone(Rect2(200, 120, 800, 450), 8.0)  # window pixels, 8 px soft edge
+xr.clear_display_zone()
+```
+
+The rect is in the window's client pixels, as in the Unity plugin. The views
+are framed to the zone: on Godot's OpenXR module path Godot renders the
+zone's view size, on the plugin's own session the render size stays the
+window's and the runtime scales the views into the zone. The rig's stereo
+picking and `project_stereo_*` work inside the zone, and
+`is_display_zone_active()` says whether the runtime takes it. One zone: Godot
+renders one XR viewport.
+
+## Local2D layers
+
+`DisplayXRLocal2D` is a `CanvasLayer` like `DisplayXRWindowUI`, with a `rect`
+in fractions of the window (0 to 1, like Controls' anchors; empty = the whole
+window), as in the Unity plugin. Anchor its Controls at the same fractions to
+fill it. `get_pixel_rect()` is where it is in window pixels. While DisplayXR runs,
+the part of its canvas inside the rect is composited by the runtime after the
+weave, flat, at the rect's window pixels, and the display is 2D there. Where
+the canvas is transparent the 3D views show through. Its Controls keep their
+input. It needs `XR_DXR_local_3d_zone`; without it the node is a plain
+`CanvasLayer`. Local2D layers go over the 3D views and under the
+`DisplayXRWindowUI` layers.
 
 ## Hands and controllers
 
@@ -525,6 +611,11 @@ the icons of the apps it lists open.
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
 | `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
 | `displayxr/input/controllers` | on | Controllers and the stylus on the plugin's own session. |
+| `displayxr/cursor_depth/enabled` | off | Start with the [depth-aware cursor](#depth-aware-cursor) on. |
+| `displayxr/cursor_depth/source` | Auto | Auto, Measured or Physics. |
+| `displayxr/cursor_depth/margin` | 0 | How far in front of the content the cursor floats, in eye baselines; 0 = the runtime's default. |
+| `displayxr/cursor_depth/hide_os_cursor` | on | Hide the OS cursor while the runtime draws the depth cursor. |
+| `displayxr/cursor_depth/collision_mask` | all | 3D physics layers the Physics source tests. |
 
 The app manifest settings are under [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell).
 
@@ -567,6 +658,15 @@ Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start:
 Godot_v4.8-stable_win64_console.exe --path project res://tests/smoke_test.tscn
 ```
 
+`project/tests/features_test.tscn` checks a `DisplayXRLocal2D` layer, a display
+zone (render size, stereo picking inside it) and the depth cursor (physics
+source over a body in front of the glass; it moves the mouse to the window
+centre). Same exit codes:
+
+```bat
+Godot_v4.8-stable_win64_console.exe --path project res://tests/features_test.tscn
+```
+
 The plugin logs to Godot's output with a `DisplayXR:` prefix.
 
 ## Limitations
@@ -576,8 +676,15 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.
-- A plain 2D `CanvasLayer` is not shown while 3D runs; use
-  `DisplayXRWindowUI` for UI over the 3D views.
+- A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
+  scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`.
+- On the plugin's own session the main viewport's 2D units follow the render
+  size, so fixed-size Controls change size with the display mode (see
+  [2D units](#2d-units)). Godot 4.8 gives an extension's XR interface no
+  render region, which would keep one size.
+- One display zone (one XR viewport). The depth cursor has no scene-depth
+  source (Unity's Depth): Godot offers no stall-free depth readback to an
+  extension; use Measured, Physics or your own hit point.
 - No 3D preview in the editor (the gizmos show the rig); run the project to
   see 3D.
 - The manifest is written for Windows exports only.

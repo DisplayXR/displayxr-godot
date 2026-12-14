@@ -301,7 +301,8 @@ std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, G
 }
 
 bool WindowLayers::is_drawable(const WindowLayerSource &p_source) {
-	return p_source.texture.is_valid() && p_source.size.x > 0 && p_source.size.y > 0;
+	return p_source.texture.is_valid() && p_source.size.x > 0 && p_source.size.y > 0 &&
+			(p_source.kind != WindowLayerSource::LOCAL_2D || p_source.rect.has_area());
 }
 
 WindowLayers::Layer *WindowLayers::find(uint64_t p_id) {
@@ -372,14 +373,36 @@ void WindowLayers::render(const std::vector<WindowLayerSource> &p_sources) {
 			find_or_make(source);
 		}
 	}
+	// Local2D layers first, then window-space layers.
+	for (const WindowLayerSource::Kind kind : { WindowLayerSource::LOCAL_2D, WindowLayerSource::WINDOW_SPACE }) {
+		render_kind(p_sources, kind);
+	}
+}
+
+void WindowLayers::render_kind(const std::vector<WindowLayerSource> &p_sources, WindowLayerSource::Kind p_kind) {
 	for (const WindowLayerSource &source : p_sources) {
-		Layer *layer = is_drawable(source) ? find(source.id) : nullptr;
+		Layer *layer = source.kind == p_kind && is_drawable(source) ? find(source.id) : nullptr;
 		if (!layer || !layer->swapchain || !layer->swapchain->acquire()) {
 			continue;
 		}
 		layer->acquired = true;
 		if (!layer->swapchain->copy_from(source.texture)) {
 			continue; // still released in release(), but not submitted
+		}
+		if (p_kind == WindowLayerSource::LOCAL_2D) {
+			XrCompositionLayerLocal2DDXR &local = layer->local_2d;
+			local = { XR_TYPE_COMPOSITION_LAYER_LOCAL_2D_DXR };
+			// Premultiplied, as for window-space layers: without
+			// UNPREMULTIPLIED_ALPHA_BIT the runtime blends "over" premultiplied.
+			local.layerFlags = 0;
+			local.subImage.swapchain = layer->swapchain->get_handle();
+			local.subImage.imageRect.offset = { 0, 0 };
+			local.subImage.imageRect.extent = { layer->size.x, layer->size.y };
+			local.subImage.imageArrayIndex = 0;
+			local.rect.offset = { source.rect.position.x, source.rect.position.y };
+			local.rect.extent = { source.rect.size.x, source.rect.size.y };
+			submitted.push_back((const XrCompositionLayerBaseHeader *)&local);
+			continue;
 		}
 		XrCompositionLayerWindowSpaceDXR &info = layer->info;
 		info = { XR_TYPE_COMPOSITION_LAYER_WINDOW_SPACE_DXR };

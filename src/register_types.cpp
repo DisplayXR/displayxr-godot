@@ -3,6 +3,7 @@
 
 #include "displayxr_auto_convergence.h"
 #include "displayxr_interface.h"
+#include "displayxr_local_2d.h"
 #include "displayxr_openxr.h"
 #include "displayxr_rig.h"
 #include "displayxr_window_ui.h"
@@ -71,6 +72,7 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 			GDREGISTER_CLASS(DisplayXRAutoConvergence);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRPickInput);
 			GDREGISTER_CLASS(DisplayXRWindowUI);
+			GDREGISTER_CLASS(DisplayXRLocal2D);
 			DisplayXRInterface::register_project_settings();
 			DisplayXRInput::register_project_settings();
 			displayxr_interface = Ref<DisplayXRInterface>(memnew(DisplayXRInterface));

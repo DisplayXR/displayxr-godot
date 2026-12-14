@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRLocal2D" inherits="DisplayXRWindowUI" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A CanvasLayer shown flat (2D) over a rect of the 3D window.
+	</brief_description>
+	<description>
+		While DisplayXR runs, the part of this layer's canvas inside [member rect] is composited by the runtime after the weave, at the rect's window pixels, and the display is 2D there; the 3D views show through where the canvas is transparent. Its Controls get input as in any CanvasLayer. Without DisplayXR, or with a runtime without XR_DXR_local_3d_zone, it is an ordinary CanvasLayer.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_pixel_rect" qualifiers="const">
+			<return type="Rect2i" />
+			<description>
+				Where the layer is this frame, in the game window's client pixels. Empty while it is not layered.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="rect" type="Rect2" setter="set_rect" getter="get_rect" default="Rect2(0, 0, 0, 0)">
+			Where the layer is, in fractions of the game window (0 to 1, like a Control's anchors), so it stays put on the screen when the main viewport's 2D units change with the render size. Anchor the layer's Controls at the same fractions to fill it. An empty rect is the whole window.
+		</member>
+	</members>
+</class>
