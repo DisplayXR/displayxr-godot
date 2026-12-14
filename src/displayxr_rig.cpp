@@ -199,18 +199,28 @@ bool DisplayXRRig::start() {
 	if (!xr) {
 		return false;
 	}
-	if (!xr->is_initialized() && !xr->initialize()) {
-		return false; // stays a plain camera
-	}
-	attach(xr);
-	make_current();
+	// The viewport renders the views from before the interface starts, so
+	// the first render target already fits it (keep_2d_size applies to the
+	// root viewport only).
 	Viewport *viewport = get_viewport();
-	if (!viewport->is_using_xr()) {
+	const bool enable_xr = !viewport->is_using_xr();
+	if (enable_xr) {
 		const SubViewport *sub = Object::cast_to<SubViewport>(viewport);
 		viewport_view_count = sub ? sub->get_view_count() : 1;
 		viewport->set_use_xr(true);
+	}
+	if (!xr->is_initialized() && !xr->initialize()) {
+		if (enable_xr) {
+			viewport->set_use_xr(false);
+			restore_view_count(viewport);
+		}
+		return false; // stays a plain camera
+	}
+	if (enable_xr) {
 		enabled_viewport_xr = true;
 	}
+	attach(xr);
+	make_current();
 	update_container_drawing();
 	// For the next frame's views: the scene processes after the XR server.
 	push_rig(xr);

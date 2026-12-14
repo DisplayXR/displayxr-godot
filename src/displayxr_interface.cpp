@@ -56,6 +56,14 @@ bool get_setting_bool(const char *p_name, bool p_default) {
 	return (bool)dxr::get_setting(p_name, p_default);
 }
 
+// The root viewport renders the XR views (a rig in it called set_use_xr),
+// not a SubViewport.
+bool root_renders_xr() {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	return root && root->is_using_xr();
+}
+
 } // namespace
 
 DisplayXRInterface *DisplayXRInterface::singleton = nullptr;
@@ -527,12 +535,18 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	// their size. Without it the target is the view size. A display zone
 	// keeps the size either way: the zone's views are framed to the zone and
 	// the runtime scales them into it.
+	// A rig in a SubViewport renders that SubViewport at the target size,
+	// which the root's 3D scale does not reach: it gets the view size.
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
 	Size2i size(layout.width, layout.height);
 	float scale_3d = 1.0f;
 	bool exact_3d = false;
-	if (keep_2d_size) {
-		scale_3d = std::clamp(std::max((float)layout.width / (float)window_w, (float)layout.height / (float)window_h), MIN_SCALE_3D, 1.0f);
+	if (keep_2d_size && root_renders_xr()) {
+		// The larger axis ratio, so neither axis renders below the view (the
+		// other is then rendered larger and scaled down). Godot truncates
+		// target * scale to whole pixels, so half a pixel more keeps an odd
+		// size from coming out one pixel short.
+		scale_3d = std::clamp(std::max(((float)layout.width + 0.5f) / (float)window_w, ((float)layout.height + 0.5f) / (float)window_h), MIN_SCALE_3D, 1.0f);
 		// The window a whole multiple of the view on both axes.
 		exact_3d = window_w % layout.width == 0 && window_h % layout.height == 0 && window_w / layout.width == window_h / layout.height;
 		size = Size2i(window_w, window_h);
@@ -741,7 +755,7 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 	}
 	const float current = root->get_scaling_3d_scale();
 	const Viewport::Scaling3DMode current_mode = root->get_scaling_3d_mode();
-	if (p_active && keep_2d_size && !openxr_module) {
+	if (p_active && keep_2d_size && !openxr_module && root->is_using_xr()) {
 		if (!scale_3d_set) {
 			scale_3d_base = current;
 			scale_3d_mode_base = current_mode;
