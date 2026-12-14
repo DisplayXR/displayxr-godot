@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "displayxr_interface.h"
+#include "displayxr_openxr.h"
 #include "displayxr_rig.h"
-#include "dxr_overlay_win32.h"
+#include "displayxr_window_ui.h"
+#include "dxr_platform.h"
+#include "dxr_settings.h"
+
+#ifdef DEBUG_ENABLED
+#include "displayxr_editor.h" // not in release builds (see SConstruct)
+#include <godot_cpp/classes/editor_plugin_registration.hpp>
+#endif
 
 #include <gdextension_interface.h>
 
 #include <godot_cpp/classes/engine.hpp>
-#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/defs.hpp>
@@ -16,32 +23,70 @@
 
 using namespace godot;
 
+// The interface exists from the SCENE level on, in the editor too, so the
+// DisplayXR singleton resolves when scripts are parsed. It is added to the
+// XRServer (and can start) in the game only.
 static Ref<DisplayXRInterface> displayxr_interface;
 
-static void initialize_displayxr(ModuleInitializationLevel p_level) {
-	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
-		// The CORE level runs before Godot creates its window. In the game
-		// only: the editor keeps Godot's own DPI handling.
-		ProjectSettings *ps = ProjectSettings::get_singleton();
-		const bool wanted = !(ps && ps->has_setting(DisplayXRInterface::SETTING_PER_MONITOR_DPI)) ||
-				(bool)ps->get_setting(DisplayXRInterface::SETTING_PER_MONITOR_DPI);
-		if (wanted && !Engine::get_singleton()->is_editor_hint()) {
-			dxr::make_process_per_monitor_dpi_aware();
-		}
-		return;
+// Whether Godot will start its OpenXR module: --xr-mode on / off, else the
+// project setting (Godot's own rule). At the CORE level Godot has not applied
+// --xr-mode yet and OS.get_cmdline_args() does not carry it there, so the
+// process command line is read here.
+static bool openxr_module_wanted() {
+	const int argument = dxr::xr_mode_argument();
+	if (argument >= 0) {
+		return argument == 1;
 	}
-	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
-		return;
-	}
-
-	GDREGISTER_CLASS(DisplayXRInterface);
-	GDREGISTER_VIRTUAL_CLASS(DisplayXRRig);
-	GDREGISTER_CLASS(DisplayXRCamera);
-	GDREGISTER_CLASS(DisplayXRDisplay);
-
-	DisplayXRInterface::register_project_settings();
+	return (bool)dxr::get_setting("xr/openxr/enabled", false);
 }
 
+static void initialize_displayxr(ModuleInitializationLevel p_level) {
+	const bool editor = Engine::get_singleton()->is_editor_hint();
+	switch (p_level) {
+		case MODULE_INITIALIZATION_LEVEL_CORE:
+			// The CORE level runs before Godot creates its window. In the game
+			// only: the editor keeps Godot's own DPI handling.
+			if (!editor && (bool)dxr::get_setting(DisplayXRInterface::SETTING_PER_MONITOR_DPI, true)) {
+				dxr::make_process_per_monitor_dpi_aware();
+			}
+			// With Godot's OpenXR module on, DisplayXR rides on it (any
+			// renderer). Wrappers must be registered at the CORE level, before
+			// Godot creates the OpenXR instance. Godot frees them when OpenXR
+			// shuts down.
+			GDREGISTER_INTERNAL_CLASS(DisplayXROpenXRExtension);
+			if (!editor && openxr_module_wanted()) {
+				memnew(DisplayXROpenXRExtension)->register_extension_wrapper();
+			}
+			break;
+		case MODULE_INITIALIZATION_LEVEL_SCENE:
+			// One interface per process: scripts reach it through
+			// DisplayXRInterface.get_singleton() (an engine singleton must not be
+			// RefCounted, which XR interfaces are).
+			GDREGISTER_ABSTRACT_CLASS(DisplayXRInterface);
+			GDREGISTER_ABSTRACT_CLASS(DisplayXRRig);
+			GDREGISTER_CLASS(DisplayXRCamera);
+			GDREGISTER_CLASS(DisplayXRDisplay);
+			GDREGISTER_INTERNAL_CLASS(DisplayXRPickInput);
+			GDREGISTER_CLASS(DisplayXRWindowUI);
+			DisplayXRInterface::register_project_settings();
+			displayxr_interface = Ref<DisplayXRInterface>(memnew(DisplayXRInterface));
+			break;
+#ifdef DEBUG_ENABLED
+		case MODULE_INITIALIZATION_LEVEL_EDITOR:
+			GDREGISTER_INTERNAL_CLASS(DisplayXRExportPlugin);
+			GDREGISTER_INTERNAL_CLASS(DisplayXRGizmoPlugin);
+			GDREGISTER_INTERNAL_CLASS(DisplayXREditorPlugin);
+			EditorPlugins::add_by_type<DisplayXREditorPlugin>();
+			DisplayXRExportPlugin::register_project_settings();
+			break;
+#endif
+		default:
+			break;
+	}
+}
+
+// Ends the session (while the rendering server is still up) and takes the
+// interface out of the XRServer.
 static void remove_interface() {
 	if (displayxr_interface.is_null()) {
 		return;
@@ -50,39 +95,40 @@ static void remove_interface() {
 		displayxr_interface->uninitialize();
 	}
 	XRServer *xr_server = XRServer::get_singleton();
-	if (xr_server) {
+	if (xr_server && xr_server->find_interface(displayxr_interface->get_name()) == displayxr_interface) {
 		xr_server->remove_interface(displayxr_interface);
 	}
-	displayxr_interface.unref();
 }
 
 // The XRServer singleton is published after the SCENE and EDITOR levels, so
 // the interface is added from the main loop startup callback. It runs before
-// the main scene is ready. The interface is added in the game only. It starts
-// when a DisplayXRCamera / DisplayXRDisplay is ready (auto_start), or from
-// script: XRServer.find_interface("DisplayXR").initialize().
+// the main scene is ready. The interface starts when a DisplayXRCamera /
+// DisplayXRDisplay is ready (auto_start), or from script:
+// DisplayXR.initialize().
 static void startup_displayxr() {
-	if (Engine::get_singleton()->is_editor_hint()) {
+	if (Engine::get_singleton()->is_editor_hint() || displayxr_interface.is_null()) {
 		return;
 	}
-	XRServer *xr_server = XRServer::get_singleton();
-	if (!xr_server) {
-		return;
+	if (XRServer *xr_server = XRServer::get_singleton()) {
+		xr_server->add_interface(displayxr_interface);
 	}
-	displayxr_interface.instantiate();
-	xr_server->add_interface(displayxr_interface);
 }
 
-// Ends the session while the rendering server is still up.
 static void shutdown_displayxr() {
 	remove_interface();
 }
 
 static void uninitialize_displayxr(ModuleInitializationLevel p_level) {
-	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+#ifdef DEBUG_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::remove_by_type<DisplayXREditorPlugin>();
 		return;
 	}
-	remove_interface();
+#endif
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE && displayxr_interface.is_valid()) {
+		remove_interface();
+		displayxr_interface.unref();
+	}
 }
 
 extern "C" {

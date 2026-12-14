@@ -48,7 +48,7 @@ typedef XrResult(XRAPI_PTR *PFN_NegotiateLoaderRuntimeInterface)(
 
 } // namespace
 
-String Runtime::find_manifest() const {
+String Runtime::find_manifest() {
 	OS *os = OS::get_singleton();
 	if (os && os->has_environment("XR_RUNTIME_JSON")) {
 		String env_path = os->get_environment("XR_RUNTIME_JSON");
@@ -71,33 +71,66 @@ String Runtime::find_manifest() const {
 	}
 	return result;
 #else
+	// The OpenXR loader's search order on Linux.
+	String config_home = os ? os->get_environment("XDG_CONFIG_HOME") : String();
+	if (config_home.is_empty() && os && os->has_environment("HOME")) {
+		config_home = os->get_environment("HOME").path_join(".config");
+	}
+	const String candidates[] = {
+		config_home.is_empty() ? String() : config_home.path_join("openxr/1/active_runtime.json"),
+		"/etc/xdg/openxr/1/active_runtime.json",
+		"/etc/openxr/1/active_runtime.json",
+	};
+	for (const String &path : candidates) {
+		if (!path.is_empty() && FileAccess::file_exists(path)) {
+			return path;
+		}
+	}
 	return String();
 #endif
 }
 
-String Runtime::library_from_manifest(const String &p_manifest) const {
+bool Runtime::read_manifest(const String &p_manifest, String &r_name, String &r_library, bool p_quiet) {
 	Ref<FileAccess> file = FileAccess::open(p_manifest, FileAccess::READ);
 	if (file.is_null()) {
-		log_warn("cannot read the runtime manifest ", p_manifest);
-		return String();
+		if (!p_quiet) {
+			log_warn("cannot read the runtime manifest ", p_manifest);
+		}
+		return false;
 	}
 	Variant parsed = JSON::parse_string(file->get_as_text());
 	if (parsed.get_type() != Variant::DICTIONARY) {
-		log_warn("the runtime manifest is not a JSON object: ", p_manifest);
-		return String();
+		if (!p_quiet) {
+			log_warn("the runtime manifest is not a JSON object: ", p_manifest);
+		}
+		return false;
 	}
 	Dictionary root = parsed;
 	Dictionary runtime = root.get("runtime", Dictionary());
+	r_name = runtime.get("name", String());
 	String lib = runtime.get("library_path", String());
 	if (lib.is_empty()) {
-		log_warn("the runtime manifest names no library: ", p_manifest);
-		return String();
+		if (!p_quiet) {
+			log_warn("the runtime manifest names no library: ", p_manifest);
+		}
+		return false;
 	}
 	// library_path may be relative to the manifest's folder.
 	if (lib.is_relative_path()) {
 		lib = p_manifest.replace("\\", "/").get_base_dir().path_join(lib);
 	}
-	return lib.simplify_path();
+	r_library = lib.simplify_path();
+	return true;
+}
+
+bool Runtime::probe() {
+	const String manifest = find_manifest();
+	String name;
+	String library;
+	if (manifest.is_empty() || !read_manifest(manifest, name, library, true)) {
+		return false;
+	}
+	return (name.containsn("DisplayXR") || library.get_file().containsn("DisplayXR")) && FileAccess::file_exists(library);
 }
 
 bool Runtime::load() {
@@ -111,8 +144,8 @@ bool Runtime::load() {
 		log_warn("no active OpenXR runtime is registered (is DisplayXR installed?)");
 		return false;
 	}
-	library_path = library_from_manifest(manifest_path);
-	if (library_path.is_empty()) {
+	String runtime_name;
+	if (!read_manifest(manifest_path, runtime_name, library_path, false)) {
 		return false;
 	}
 

@@ -49,7 +49,9 @@ private:
 	uint32_t height = 0;
 	uint32_t layers = 0;
 	uint32_t current = 0;
-	bool acquired = false;
+	uint32_t pending_index = 0;
+	bool acquired = false; // waited on: Godot may render into it
+	bool waiting = false; // acquired from the runtime, its wait not done yet
 
 	PFN_xrDestroySwapchain xrDestroySwapchain_ = nullptr;
 	PFN_xrAcquireSwapchainImage xrAcquireSwapchainImage_ = nullptr;

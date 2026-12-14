@@ -11,6 +11,7 @@
 
 #include <openxr/openxr.h>
 
+#include <openxr/XR_DXR_atlas_capture.h>
 #include <openxr/XR_DXR_display_info.h>
 #include <openxr/XR_DXR_view_rig.h>
 #include <openxr/XR_DXR_win32_window_binding.h>

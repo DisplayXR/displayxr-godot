@@ -1,41 +1,141 @@
 # Architecture
 
 How the Godot plugin talks to the DisplayXR runtime, and why it is built this
-way. The design follows the Unreal plugin (direct runtime load, own session,
-child window, view rig) and fits it into Godot's `XRInterfaceExtension`.
+way. The plugin has two paths to the runtime:
+
+- **On Godot's OpenXR module** (*XR > OpenXR > Enabled* on). Godot owns the
+  instance, the session, the swapchains and the frame loop, on every renderer
+  its OpenXR module supports: Forward+ and Mobile on Vulkan or Direct3D 12,
+  and Compatibility on OpenGL. An OpenXR extension wrapper adds what DisplayXR
+  needs. This is the path for every platform.
+- **The plugin's own session** (OpenXR module off; Windows, Direct3D 12). It
+  follows the Unreal plugin: direct runtime load, own session, child window,
+  view rig, fitted into Godot's `XRInterfaceExtension`.
+
+Both share the rig nodes, the child window, the view rig and display mode
+code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 
 ## Pieces
 
 | File | Role | Unreal counterpart |
 |---|---|---|
 | `src/dxr_runtime.*` | Finds the active runtime (`XR_RUNTIME_JSON`, else the Khronos registry key), loads its DLL in-process, negotiates the loader interface. | `DisplayXRSession::LoadOpenXRLoader` |
-| `src/dxr_session.*` | Instance, system, display info, D3D12 session, events, frame loop, `xrLocateViews` with the view rig, rendering modes. | `DisplayXRSession` |
+| `src/dxr_session.*` | Instance, system, display info, D3D12 session, events, frame loop, `xrLocateViews` with the view rig, rendering modes, eye tracking mode, atlas capture. On the OpenXR module path it attaches to Godot's instance and session instead of making its own. | `DisplayXRSession` |
+| `src/dxr_views.*` | The located views of one frame: camera offsets, projections, eye positions, tracking edges. | `DisplayXRDevice` (views) |
 | `src/dxr_overlay_win32.*` | The child window the runtime presents into. | `DisplayXRCompositor` (child window) |
 | `src/dxr_swapchain_d3d12.*` | The runtime's swapchain, its images wrapped as Godot textures. | `DisplayXRCompositor` (swapchain) |
-| `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. | `DisplayXRDevice` |
+| `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. On the OpenXR module path it is only the script API. | `DisplayXRDevice` |
+| `src/displayxr_openxr.*` | The OpenXR extension wrapper for Godot's OpenXR module. | — |
 | `src/displayxr_rig.*` | `DisplayXRCamera` / `DisplayXRDisplay` nodes. | `UDisplayXRCamera` / `UDisplayXRDisplay` |
+| `src/displayxr_editor.*` | Editor only: the app manifest written on export, and the rig gizmos. `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
+| `src/dxr_settings.*` | Project settings helpers. | — |
 | `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-runtime. | `Native/openxr` |
 
-## Why not Godot's OpenXR module
+## On Godot's OpenXR module
 
-Godot's OpenXR module goes through the OpenXR loader, owns its own session and
-expects a headset. DisplayXR needs the window binding extension, the display
-rig math, and mode switching, and the runtime's in-process D3D12 compositor is
-only reached when the runtime DLL is loaded directly (Unreal ADR-001). So the
-plugin is its own `XRInterfaceExtension` and the OpenXR module stays off.
+Through the OpenXR loader the runtime still composites in the app's process
+(the IPC path is only for apps the DisplayXR shell launches), so Godot's own
+OpenXR session gets the same in-process compositor as the plugin's own
+session, on Vulkan, Direct3D 12 and OpenGL alike. `DisplayXROpenXRExtension`
+is registered at the CORE level when Godot will start OpenXR: `--xr-mode
+on` / `off` on the command line, else *XR > OpenXR > Enabled*. Godot applies
+`--xr-mode` only later, so the plugin reads the process command line itself.
+(`--xr-mode off` also turns off Godot's XR shaders; the own session then does
+not start, see Startup below.)
+The extension adds:
 
-## Startup
+| Hook | What it does |
+|---|---|
+| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, `XR_DXR_win32_window_binding` and `XR_DXR_atlas_capture`, all optional. Without the first three (another runtime) the wrapper does nothing. |
+| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found with `EnumWindows` (class `Engine`, this process). |
+| `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. |
+| `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's. |
+| `_on_process` (after `xrWaitFrame`) | Moves the window to the 3D display when the display's desktop rect is first known or changes (see Window). Every frame: follows the window size, sets the render region, locates the views for the rig node. |
+| `_on_event_polled` | Rendering mode and eye tracking events; `DisplayXRInterface` turns mode changes into its signals. |
+| `_get_camera_offsets` / `_get_camera_projections` | The rig node's views. |
+
+The rig node is an `XRCamera3D` bound to the tracker `/displayxr/rig`, not
+`head`. Godot's OpenXR module gives the `head` tracker the runtime's head pose,
+which would move the node; the rig tracker never gets a pose, so the node
+stays where the scene puts it, and Godot asks the wrapper for its views (the
+OpenXR module hands every tracker but `head` to its wrappers).
+
+**Render size.** Godot sizes its swapchain from the runtime's recommended view
+size, which fits the 3D modes. The wrapper raises Godot's render target
+multiplier until the swapchain fits the largest view any mode needs for the
+window (a 2D view is the whole window), and sets Godot's render region to the
+window size times the active mode's view scale. Godot renders and submits only
+that region, so a mode switch does not rebuild the swapchain.
+
+**2D.** Godot always renders both views. In a one-view mode the runtime
+returns the second view at the first one's pose and shows view 0.
+
+## Rig nodes
+
+Several rig nodes can be in a scene. Each one binds to the rig tracker; Godot
+asks for views only for the current camera, and only the current rig node
+pushes its rig descriptor each frame, so `make_current()` switches rigs. A rig
+node with `auto_start` off attaches itself (tracker, XR on its viewport) once
+another node has started DisplayXR. Without DisplayXR the node is a normal
+camera: `DisplayXRCamera` at its `vertical_fov`, `DisplayXRDisplay` at the
+angle the display fills from the nominal viewer position. The node sets that
+projection only when one of its inputs changes.
+
+## Script API and events
+
+`DisplayXRInterface` is the script API on both paths. It reads from whichever
+`dxr::Session` and `dxr::FrameViews` are active (the wrapper's on the OpenXR
+module path, its own otherwise), so every method behaves the same on both.
+Eye tracking state and the eyes in display space come from the located views
+(`XrViewDisplayRawDXR` chained on the view state); `eye_tracking_changed` fires at the end of the interface's `_process` when it
+differs from the last one sent. The runtime's
+`XrEventDataEyeTrackingStateChangedDXR` is consumed and not used for this, so
+the signal agrees with the views Godot renders. `capture_atlas()` calls
+`xrCaptureAtlasDXR`, which writes the PNG on the runtime's next composited
+frame.
+
+## Editor
+
+`displayxr_editor.*` is registered at the EDITOR level only, so none of it
+is in an exported game:
+
+- `DisplayXRExportPlugin` writes `<exe>.displayxr.json` (the DisplayXR app
+  manifest, schema 1) and the icons next to a Windows `.exe` export, from the
+  *DisplayXR > App Manifest* settings, falling back to the project's name,
+  description and icon. Images are converted to PNG; SVG icons are drawn at
+  512 px on the short side.
+- `DisplayXRGizmoPlugin` draws the convergence plane of `DisplayXRCamera` and
+  the virtual display and nominal-viewer frustum of `DisplayXRDisplay`, from
+  the same numbers the rig uses (a default display in the editor).
+
+## The plugin's own session
+
+Used when Godot's OpenXR module is off (Windows, Direct3D 12). The runtime DLL
+is loaded directly, as in the Unreal plugin (its ADR-001).
+
+### Startup
 
 1. The extension registers its classes at the SCENE level. The XR server
    singleton is published later, so the interface is added from the main-loop
    startup callback (before the main scene is ready).
 2. The rig node's `_ready()` calls `initialize()` on the interface:
-   - check the renderer (RenderingDevice on D3D12);
-   - load the runtime, create the instance (`XR_KHR_D3D12_enable`,
-     `XR_DXR_win32_window_binding`, `XR_DXR_display_info`, `XR_DXR_view_rig`),
-     get the system and the display info;
+   - check the renderer (RenderingDevice on D3D12), that Godot compiled
+     its XR (multiview) shaders: *XR > Shaders > Enabled*, which
+     `--xr-mode off` overrides, and that Godot renders on the main thread
+     (thread model Safe, including a `--render-thread` override and the
+     setting's feature overrides);
    - get Godot's `ID3D12Device` and command queue from the RenderingDevice;
-   - move the game window to the 3D display and make it fullscreen (settings);
+   - on a machine with several GPUs, point the runtime at Godot's adapter
+     (`DXR_D3D_FORCE_GPU=<DXGI adapter index>`, unless already set), before
+     the runtime DLL loads: the runtime reads it with `getenv()` at the
+     graphics requirements call;
+   - load the runtime, create the instance (`XR_KHR_D3D12_enable`,
+     `XR_DXR_win32_window_binding`, `XR_DXR_display_info`, `XR_DXR_view_rig`
+     spec 2 or later), get the system and the display info;
+   - if the runtime's adapter is not Godot's, stop here: the image would
+     cross adapters and present black (as in the Unity plugin);
+   - move the game window to the 3D display and make it fullscreen (settings,
+     see Window);
    - create the child window, then the session bound to it;
    - add a `head` tracker (Godot's `XRCamera3D` only asks the interface for
      views while a tracker of its name exists; it never gets a pose);
@@ -45,7 +145,7 @@ plugin is its own `XRInterfaceExtension` and the OpenXR module stays off.
 
 Any failure tears down what was made, and the node renders as a 2D camera.
 
-## Frame
+### Frame
 
 Godot runs the renderer on the main thread (Safe thread model), in this order:
 
@@ -79,10 +179,24 @@ into a `WS_CHILD` window that covers the game window's client area:
 
 The child follows the game window's size every frame.
 
-## Swapchain
+The game window is moved to the 3D display whenever the display's desktop
+rect is first known or changes, so display info that arrives late (the
+driver identifies the panel after the session starts) still moves it. The
+runtime's rect is in physical pixels, and Godot's screen positions are only
+physical when the process became per-monitor DPI aware, so the monitor is
+found natively in a per-monitor-aware thread scope and handed to Godot by
+screen index; Godot then moves the window and makes it fullscreen. An
+all-zero rect (display_info spec 18 or later) means unknown and moves
+nothing; the origin-only struct is used only from an older runtime, where
+(0, 0) can also mean unknown. A rect the runtime did not confirm as a 3D
+panel moves nothing either.
+
+## Swapchain (own session)
 
 - One swapchain with two array layers (one per eye), or one layer in a 2D
-  mode. Format: `R8G8B8A8_UNORM_SRGB` preferred.
+  mode. Format: `R8G8B8A8_UNORM_SRGB` preferred. A runtime that offers only
+  UNORM formats gets a warning: the sRGB-encoded image would be read as
+  linear.
 - Each image is wrapped with `RenderingDevice::texture_create_from_extension`
   as a `TEXTURE_TYPE_2D_ARRAY` with a UNORM format. Godot's tonemapper already
   writes sRGB-encoded values, the same as Godot's own OpenXR path. The runtime
@@ -104,7 +218,7 @@ Godot's near and far planes.
 
 | Node | Descriptor | Fields |
 |---|---|---|
-| `DisplayXRCamera` | `XrCameraRigDXR` | `ipdFactor`, `parallaxFactor`, `convergenceDiopters` = 1 / convergence distance, `verticalFov`, `metersToVirtual` = 1, or 1 / (convergence × nominal viewer distance) with `scale_depth_with_convergence` |
+| `DisplayXRCamera` | `XrCameraRigDXR` | `ipdFactor`, `parallaxFactor`, `convergenceDiopters` = 1 / convergence distance, `verticalFov`, `metersToVirtual` = 1, or 1 / (convergence × nominal viewer distance) with `scale_depth_with_convergence` (view_rig spec 3; an older runtime ignores the field, so the option is ignored there with a one-time warning) |
 | `DisplayXRDisplay` | `XrDisplayRigDXR` | `virtualDisplayHeight` (0 → the physical height), `ipdFactor`, `parallaxFactor`, `perspectiveFactor` |
 
 The node pushes its values when it starts and again every frame, so the first
@@ -130,15 +244,33 @@ again, and the render target follows.
 
 - At quit, the shutdown callback ends the session while the rendering server
   still runs: wait for the queue, destroy the swapchain, request exit, end and
-  destroy the session, destroy the child window, unload the runtime.
+  destroy the session, destroy the child window.
+- The runtime DLL is never unloaded, also not on a fall back to 2D: its
+  in-process compositor can leave threads and window subclasses behind. A
+  later start reuses it.
 - On session loss the interface tears down at the end of the frame and the
-  game continues in 2D (`session_lost` signal).
+  game continues in 2D (`session_lost` signal). A loss that a frame call
+  returns (`xrWaitFrame` / `xrBeginFrame` / `xrEndFrame`) is reported by the
+  next event poll, so it ends the same way.
+- After `STOPPING` the session is ended and vsync comes back. The runtime
+  normally answers with `READY` (the session begins again) or `EXITING`; a
+  session still stopped after 3 seconds falls back to 2D, so the child window
+  does not stay over a game that renders nothing.
 - `XR_SESSION_STATE_EXITING` from the runtime quits the game.
 
 ## Not done yet
 
-- Vulkan (Godot's default driver) on Windows, then Linux, macOS (Metal) and Android.
-- Editor preview.
+- Linux and Android builds exist (Godot's OpenXR module path) but are not
+  tried on a 3D display yet; on Linux the runtime opens its own window (the
+  xlib / Wayland window binding is not chained yet). macOS (Metal) is not built.
+- A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
+  game run from the editor does show 3D in the editor's Game tab, while that
+  tab is on the 3D display.)
 - 2D UI composited into the 3D views (Unreal's UI compositing).
-- Hand tracking, controllers, the DisplayXR shell's app manifest on export.
-- Godot's separate render thread mode.
+- Hand tracking and controllers on the plugin's own session (on the OpenXR
+  module path Godot's own OpenXR input applies).
+- Display zones (a 3D region inside a 2D window).
+- The app manifest for Linux exports, and registering the app with the shell
+  at install time.
+- Godot's separate render thread mode (DisplayXR refuses to start and the game
+  runs in 2D).

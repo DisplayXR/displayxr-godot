@@ -1,0 +1,419 @@
+// Copyright 2026, The DisplayXR Project
+// SPDX-License-Identifier: Apache-2.0
+
+#include "dxr_window_layers.h"
+
+#include "dxr_session.h"
+
+#include <algorithm>
+
+#include <godot_cpp/classes/rendering_device.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
+
+using namespace godot;
+
+#ifdef _WIN32
+#include "dxr_d3d12.h" // last: windows.h, for wglGetProcAddress
+#endif
+
+namespace dxr {
+
+namespace {
+
+// Swapchain image structs of XR_KHR_D3D12_enable, XR_KHR_vulkan_enable and
+// XR_KHR_opengl_enable, declared here so no graphics API header is needed
+// (openxr_platform.h). The layouts are fixed by the spec (VkImage is a
+// 64-bit handle).
+
+struct ImageD3D12 {
+	XrStructureType type;
+	void *next;
+	void *texture; // ID3D12Resource *
+};
+struct ImageVulkan {
+	XrStructureType type;
+	void *next;
+	uint64_t image; // VkImage
+};
+struct ImageOpenGL {
+	XrStructureType type;
+	void *next;
+	uint32_t image;
+};
+
+struct Format {
+	int64_t native;
+	RenderingDevice::DataFormat rd; // how Godot views the image
+};
+
+// 8-bit RGBA, sRGB first: Godot's 2D output holds sRGB-encoded values and a
+// raw copy keeps them (BGRA would swap the channels). On D3D12 the runtime
+// makes its images TYPELESS, so a UNORM view of the sRGB image is valid (as
+// for the projection swapchain).
+const Format FORMATS_D3D12[] = {
+	{ 29 /* DXGI_FORMAT_R8G8B8A8_UNORM_SRGB */, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
+	{ 28 /* DXGI_FORMAT_R8G8B8A8_UNORM */, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
+};
+const Format FORMATS_VULKAN[] = {
+	{ 43 /* VK_FORMAT_R8G8B8A8_SRGB */, RenderingDevice::DATA_FORMAT_R8G8B8A8_SRGB },
+	{ 37 /* VK_FORMAT_R8G8B8A8_UNORM */, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
+};
+const Format FORMATS_OPENGL[] = {
+	{ 0x8C43 /* GL_SRGB8_ALPHA8 */, RenderingDevice::DATA_FORMAT_MAX },
+	{ 0x8058 /* GL_RGBA8 */, RenderingDevice::DATA_FORMAT_MAX },
+};
+
+#ifdef _WIN32
+using PFN_glCopyImageSubData = void(WINAPI *)(uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t,
+		uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
+
+// GL 4.3 / ARB_copy_image; Godot's Compatibility renderer asks for 3.3, so
+// it is looked up on the current context.
+PFN_glCopyImageSubData gl_copy_image_sub_data() {
+	static PFN_glCopyImageSubData fn = nullptr;
+	static bool looked_up = false;
+	if (!looked_up) {
+		looked_up = true;
+		using PFN_wglGetProcAddress = PROC(WINAPI *)(LPCSTR);
+		HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+		auto wgl_get_proc_address = gl ? reinterpret_cast<PFN_wglGetProcAddress>(GetProcAddress(gl, "wglGetProcAddress")) : nullptr;
+		fn = wgl_get_proc_address ? reinterpret_cast<PFN_glCopyImageSubData>(wgl_get_proc_address("glCopyImageSubData")) : nullptr;
+		if (!fn) {
+			log_warn("the OpenGL driver has no glCopyImageSubData; DisplayXRWindowUI is not shown in 3D.");
+		}
+	}
+	return fn;
+}
+#endif
+
+class XrLayerSwapchain : public LayerSwapchain {
+public:
+	~XrLayerSwapchain() override {
+		if (acquired) {
+			release();
+		}
+		if (RenderingDevice *rd = RenderingServer::get_singleton()->get_rendering_device()) {
+			for (const RID &rid : rd_images) {
+				rd->free_rid(rid); // Godot's view only; the runtime owns the image
+			}
+		}
+		if (handle != XR_NULL_HANDLE) {
+			xrDestroySwapchain_(handle);
+		}
+	}
+
+	bool create(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height);
+
+	bool acquire() override {
+		if (!acquired) {
+			XrSwapchainImageAcquireInfo acquire_info = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+			if (XR_FAILED(xrAcquireSwapchainImage_(handle, &acquire_info, &index))) {
+				return false;
+			}
+			acquired = true;
+		}
+		// An image that timed out stays acquired and is waited on again next
+		// frame: OpenXR allows no release before a successful wait.
+		XrSwapchainImageWaitInfo wait_info = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
+		wait_info.timeout = 100000000; // 100 ms
+		waited = xrWaitSwapchainImage_(handle, &wait_info) == XR_SUCCESS;
+		return waited;
+	}
+
+	bool copy_from(const RID &p_texture) override {
+		if (!waited) {
+			return false;
+		}
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (api == GraphicsApi::OPENGL) {
+#ifdef _WIN32
+			PFN_glCopyImageSubData copy = gl_copy_image_sub_data();
+			const uint32_t source = (uint32_t)rs->texture_get_native_handle(p_texture);
+			if (!copy || source == 0 || index >= gl_images.size()) {
+				return false;
+			}
+			constexpr uint32_t GL_TEXTURE_2D = 0x0DE1;
+			copy(source, GL_TEXTURE_2D, 0, 0, 0, 0, gl_images[index], GL_TEXTURE_2D, 0, 0, 0, 0, size.x, size.y, 1);
+			return true;
+#else
+			return false;
+#endif
+		}
+		RenderingDevice *rd = rs->get_rendering_device();
+		const RID source = rs->texture_get_rd_texture(p_texture);
+		if (!rd || !source.is_valid() || index >= rd_images.size()) {
+			return false;
+		}
+		return rd->texture_copy(source, rd_images[index], Vector3(), Vector3(), Vector3((real_t)size.x, (real_t)size.y, 1), 0, 0, 0, 0) == OK;
+	}
+
+	void release() override {
+		if (!acquired || !waited) {
+			return; // a timed-out image is kept until its wait succeeds
+		}
+		XrSwapchainImageReleaseInfo release_info = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+		xrReleaseSwapchainImage_(handle, &release_info);
+		acquired = false;
+		waited = false;
+	}
+
+	XrSwapchain get_handle() const override { return handle; }
+
+private:
+	template <typename T>
+	bool enumerate(PFN_xrEnumerateSwapchainImages p_enumerate, XrStructureType p_type, std::vector<T> &r_images) {
+		uint32_t count = 0;
+		XrResult result = p_enumerate(handle, 0, &count, nullptr);
+		if (XR_SUCCEEDED(result) && count > 0) {
+			r_images.assign(count, T{ p_type, nullptr, {} });
+			result = p_enumerate(handle, count, &count, (XrSwapchainImageBaseHeader *)r_images.data());
+		}
+		if (XR_FAILED(result) || count == 0) {
+			log_warn("could not list the window UI swapchain images: ", xr_str(result));
+			return false;
+		}
+		return true;
+	}
+
+	GraphicsApi api = GraphicsApi::D3D12;
+	XrSwapchain handle = XR_NULL_HANDLE;
+	Vector2i size;
+	std::vector<RID> rd_images; // D3D12, Vulkan
+	std::vector<uint32_t> gl_images; // OpenGL
+	uint32_t index = 0;
+	bool acquired = false;
+	bool waited = false;
+
+	PFN_xrDestroySwapchain xrDestroySwapchain_ = nullptr;
+	PFN_xrAcquireSwapchainImage xrAcquireSwapchainImage_ = nullptr;
+	PFN_xrWaitSwapchainImage xrWaitSwapchainImage_ = nullptr;
+	PFN_xrReleaseSwapchainImage xrReleaseSwapchainImage_ = nullptr;
+};
+
+bool XrLayerSwapchain::create(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height) {
+	auto enumerate_formats = reinterpret_cast<PFN_xrEnumerateSwapchainFormats>(p_session.get_function("xrEnumerateSwapchainFormats"));
+	auto create_swapchain = reinterpret_cast<PFN_xrCreateSwapchain>(p_session.get_function("xrCreateSwapchain"));
+	auto enumerate_images = reinterpret_cast<PFN_xrEnumerateSwapchainImages>(p_session.get_function("xrEnumerateSwapchainImages"));
+	xrDestroySwapchain_ = reinterpret_cast<PFN_xrDestroySwapchain>(p_session.get_function("xrDestroySwapchain"));
+	xrAcquireSwapchainImage_ = reinterpret_cast<PFN_xrAcquireSwapchainImage>(p_session.get_function("xrAcquireSwapchainImage"));
+	xrWaitSwapchainImage_ = reinterpret_cast<PFN_xrWaitSwapchainImage>(p_session.get_function("xrWaitSwapchainImage"));
+	xrReleaseSwapchainImage_ = reinterpret_cast<PFN_xrReleaseSwapchainImage>(p_session.get_function("xrReleaseSwapchainImage"));
+	if (!enumerate_formats || !create_swapchain || !enumerate_images || !xrDestroySwapchain_ ||
+			!xrAcquireSwapchainImage_ || !xrWaitSwapchainImage_ || !xrReleaseSwapchainImage_) {
+		return false;
+	}
+
+	const XrSession session = p_session.get_session();
+	uint32_t count = 0;
+	enumerate_formats(session, 0, &count, nullptr);
+	std::vector<int64_t> offered(count);
+	if (count > 0) {
+		enumerate_formats(session, count, &count, offered.data());
+	}
+	const Format *formats = p_api == GraphicsApi::D3D12 ? FORMATS_D3D12 : p_api == GraphicsApi::VULKAN ? FORMATS_VULKAN : FORMATS_OPENGL;
+	const Format *format = nullptr;
+	for (int i = 0; i < 2 && !format; i++) {
+		if (std::find(offered.begin(), offered.end(), formats[i].native) != offered.end()) {
+			format = &formats[i];
+		}
+	}
+	if (!format) {
+		log_warn("the runtime offers no RGBA8 format for window UI layers.");
+		return false;
+	}
+
+	XrSwapchainCreateInfo info = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
+	info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+	if (p_api == GraphicsApi::D3D12) {
+		info.usageFlags |= XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT; // the UNORM view
+	}
+	info.format = format->native;
+	info.sampleCount = 1;
+	info.width = p_width;
+	info.height = p_height;
+	info.faceCount = 1;
+	info.arraySize = 1;
+	info.mipCount = 1;
+	const XrResult result = create_swapchain(session, &info, &handle);
+	if (XR_FAILED(result)) {
+		log_warn("xrCreateSwapchain for a window UI layer failed: ", xr_str(result));
+		handle = XR_NULL_HANDLE;
+		return false;
+	}
+	api = p_api;
+	size = Vector2i((int32_t)p_width, (int32_t)p_height);
+
+	if (p_api == GraphicsApi::OPENGL) {
+		std::vector<ImageOpenGL> images;
+		if (!enumerate(enumerate_images, XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR, images)) {
+			return false;
+		}
+		for (const ImageOpenGL &image : images) {
+			gl_images.push_back(image.image);
+		}
+	} else {
+		std::vector<uint64_t> natives;
+		if (p_api == GraphicsApi::D3D12) {
+			std::vector<ImageD3D12> images;
+			if (!enumerate(enumerate_images, XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR, images)) {
+				return false;
+			}
+			for (const ImageD3D12 &image : images) {
+				natives.push_back((uint64_t)(uintptr_t)image.texture);
+			}
+		} else {
+			std::vector<ImageVulkan> images;
+			if (!enumerate(enumerate_images, XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, images)) {
+				return false;
+			}
+			for (const ImageVulkan &image : images) {
+				natives.push_back(image.image);
+			}
+		}
+		RenderingDevice *rd = RenderingServer::get_singleton()->get_rendering_device();
+		if (!rd) {
+			return false;
+		}
+		BitField<RenderingDevice::TextureUsageBits> usage = RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT;
+		usage.set_flag(RenderingDevice::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
+		usage.set_flag(RenderingDevice::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+		for (uint64_t native : natives) {
+			const RID rid = rd->texture_create_from_extension(RenderingDevice::TEXTURE_TYPE_2D, format->rd,
+					RenderingDevice::TEXTURE_SAMPLES_1, usage, native, p_width, p_height, 1, 1, 1);
+			if (!rid.is_valid()) {
+				return false;
+			}
+			rd_images.push_back(rid);
+		}
+	}
+	log_info("window UI swapchain ", (int64_t)p_width, "x", (int64_t)p_height, ", format ", format->native);
+	return true;
+}
+
+} // namespace
+
+std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height) {
+	auto swapchain = std::make_unique<XrLayerSwapchain>();
+	if (!swapchain->create(p_session, p_api, p_width, p_height)) {
+		return nullptr; // the destructor drops what was made
+	}
+	return swapchain;
+}
+
+bool WindowLayers::is_drawable(const WindowLayerSource &p_source) {
+	return p_source.texture.is_valid() && p_source.size.x > 0 && p_source.size.y > 0;
+}
+
+WindowLayers::Layer *WindowLayers::find(uint64_t p_id) {
+	for (Layer &l : layers) {
+		if (l.id == p_id) {
+			return &l;
+		}
+	}
+	return nullptr;
+}
+
+void WindowLayers::find_or_make(const WindowLayerSource &p_source) {
+	Layer *layer = find(p_source.id);
+	if (!layer) {
+		layers.emplace_back();
+		layer = &layers.back();
+		layer->id = p_source.id;
+	}
+	if (layer->size != p_source.size) {
+		retire(std::move(layer->swapchain));
+		layer->size = p_source.size;
+		layer->failed = false;
+	}
+	if (!layer->swapchain && !layer->failed) {
+		layer->swapchain = factory(p_source.size.x, p_source.size.y);
+		layer->failed = !layer->swapchain; // tried again at the next size
+	}
+}
+
+void WindowLayers::retire(std::unique_ptr<LayerSwapchain> p_swapchain) {
+	if (p_swapchain) {
+		retired.push_back({ std::move(p_swapchain), 0 });
+	}
+}
+
+void WindowLayers::render(const std::vector<WindowLayerSource> &p_sources) {
+	submitted.clear();
+	for (size_t i = 0; i < retired.size();) {
+		if (++retired[i].frames >= RETIRE_FRAMES) {
+			retired[i] = std::move(retired.back());
+			retired.pop_back();
+		} else {
+			i++;
+		}
+	}
+	if (!factory) {
+		return;
+	}
+
+	// Layers whose node is gone (or hidden).
+	for (size_t i = 0; i < layers.size();) {
+		bool wanted = false;
+		for (const WindowLayerSource &s : p_sources) {
+			wanted = wanted || s.id == layers[i].id;
+		}
+		if (wanted) {
+			i++;
+			continue;
+		}
+		retire(std::move(layers[i].swapchain));
+		layers.erase(layers.begin() + i);
+	}
+
+	// Make every layer first: submitted points into `layers`, which must not
+	// grow after the first pointer is taken.
+	for (const WindowLayerSource &source : p_sources) {
+		if (is_drawable(source)) {
+			find_or_make(source);
+		}
+	}
+	for (const WindowLayerSource &source : p_sources) {
+		Layer *layer = is_drawable(source) ? find(source.id) : nullptr;
+		if (!layer || !layer->swapchain || !layer->swapchain->acquire()) {
+			continue;
+		}
+		layer->acquired = true;
+		if (!layer->swapchain->copy_from(source.texture)) {
+			continue; // still released in release(), but not submitted
+		}
+		XrCompositionLayerWindowSpaceDXR &info = layer->info;
+		info = { XR_TYPE_COMPOSITION_LAYER_WINDOW_SPACE_DXR };
+		// Godot's 2D output over a transparent background is premultiplied.
+		// The runtime always blends window-space layers; SOURCE_ALPHA_BIT
+		// clear means premultiplied, set means straight alpha.
+		info.layerFlags = 0;
+		info.subImage.swapchain = layer->swapchain->get_handle();
+		info.subImage.imageRect.offset = { 0, 0 };
+		info.subImage.imageRect.extent = { layer->size.x, layer->size.y };
+		info.subImage.imageArrayIndex = 0;
+		info.x = 0.0f;
+		info.y = 0.0f;
+		info.width = 1.0f;
+		info.height = 1.0f;
+		info.disparity = source.disparity;
+		submitted.push_back((const XrCompositionLayerBaseHeader *)&info);
+	}
+}
+
+void WindowLayers::release() {
+	for (Layer &layer : layers) {
+		if (layer.acquired) {
+			layer.swapchain->release();
+			layer.acquired = false;
+		}
+	}
+}
+
+void WindowLayers::clear() {
+	release();
+	submitted.clear();
+	layers.clear();
+	retired.clear();
+}
+
+} // namespace dxr

@@ -1,9 +1,11 @@
 // Copyright 2026, The DisplayXR Project
 // SPDX-License-Identifier: Apache-2.0
 //
-// DisplayXRInterface: Godot's XR interface for DisplayXR 3D displays.
+// DisplayXRInterface: Godot's XR interface for DisplayXR 3D displays, and the
+// script API (DisplayXRInterface.get_singleton()).
 //
-// Where each OpenXR call happens in Godot's frame (single-threaded renderer):
+// Where each OpenXR call happens in Godot's frame on the plugin's own session
+// (single-threaded renderer):
 //
 //   XRServer process   _process()            poll events, xrWaitFrame, xrLocateViews
 //   scene process      XRCamera3D            reads _get_camera_offsets/_projections
@@ -12,7 +14,8 @@
 //         ...Godot renders into the runtime's image and submits...
 //   end_frame          _end_frame()          release image, xrEndFrame (weave)
 //
-// See docs/Architecture.md.
+// On Godot's OpenXR module, DisplayXROpenXRExtension follows Godot's frame and
+// this class only serves the script API. See docs/Architecture.md.
 
 #pragma once
 
@@ -20,6 +23,8 @@
 #include "dxr_runtime.h"
 #include "dxr_session.h"
 #include "dxr_swapchain_d3d12.h"
+#include "dxr_views.h"
+#include "dxr_window_layers.h"
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
@@ -29,11 +34,37 @@
 
 namespace godot {
 
+class DisplayXROpenXRExtension;
+class DisplayXRWindowUI;
+
 class DisplayXRInterface : public XRInterfaceExtension {
 	GDCLASS(DisplayXRInterface, XRInterfaceExtension);
 
 public:
+	enum EyeTrackingMode {
+		// The runtime handles tracking loss (grace period, return to the
+		// nominal viewer).
+		EYE_TRACKING_MANAGED = 0,
+		// Unfiltered eyes; the app handles tracking loss (eye_tracking_changed).
+		EYE_TRACKING_MANUAL = 1,
+	};
+
+	// Why a 2D/3D request was not applied (XrDisplayModeDenialReasonDXR).
+	enum ModeRequestDenial {
+		DENIED_UNKNOWN = 0,
+		DENIED_WORKSPACE_OWNS_MODE = 1,
+		DENIED_NOT_FOCUSED = 2,
+		DENIED_NO_DISPLAY_PROCESSOR = 3,
+		DENIED_BY_DISPLAY = 4,
+		DENIED_RELAY_OWNS_MODE = 5,
+		DENIED_TOO_FEW_VIEWS = 6,
+		// Deferred, not lost: the runtime applies it when the window shows.
+		DENIED_WINDOW_HIDDEN = 7,
+	};
+
 	static DisplayXRInterface *get_singleton() { return singleton; }
+	// For scripts: the one interface, also while DisplayXR is not running.
+	static Ref<DisplayXRInterface> get_singleton_ref() { return Ref<DisplayXRInterface>(singleton); }
 
 	DisplayXRInterface();
 	~DisplayXRInterface() override;
@@ -62,14 +93,42 @@ public:
 	RID _get_color_texture() override;
 
 	// Script API.
+	static bool is_runtime_available();
+	bool is_session_running() const;
 	bool is_display_3d() const;
 	bool request_display_mode(bool p_3d);
 	Dictionary get_display_info() const;
-	bool is_eye_tracking() const { return eye_tracking; }
-	bool is_session_running() const { return session.is_session_running(); }
+	bool is_eye_tracking() const { return active_views().is_tracking(); }
+	EyeTrackingMode get_eye_tracking_mode() const;
+	bool request_eye_tracking_mode(EyeTrackingMode p_mode);
+	PackedVector3Array get_eye_positions() const { return active_views().eye_positions(); }
+	Vector3 get_viewer_position() const;
+	PackedVector3Array get_physical_eye_positions() const { return active_views().physical_eye_positions(); }
+	Dictionary capture_atlas(const String &p_path_prefix = String(), bool p_projection_only = false);
 
 	// From the rig nodes (DisplayXRCamera / DisplayXRDisplay), once per frame.
-	void set_rig(const dxr::RigParams &p_rig) { rig = p_rig; }
+	void set_rig(const dxr::RigParams &p_rig);
+	// What the runtime says about the display (zero sizes until it knows).
+	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
+	// This frame's views (relative to the rig node), on either path.
+	const dxr::FrameViews &get_frame_views() const { return active_views(); }
+
+	// True when DisplayXR runs on Godot's OpenXR module (any renderer) rather
+	// than on the plugin's own D3D12 session.
+	bool is_openxr_module() const { return openxr_module; }
+
+	// DisplayXRWindowUI nodes register while in the tree; their canvases are
+	// drawn as window layers while are_window_layers_active().
+	void add_window_ui(DisplayXRWindowUI *p_ui);
+	void remove_window_ui(DisplayXRWindowUI *p_ui);
+	bool are_window_layers_active() const;
+	// This frame's window layers, bottom first.
+	void collect_window_layers(std::vector<dxr::WindowLayerSource> &r_sources) const;
+
+	// Moves the game window to the 3D display and makes it fullscreen, as the
+	// project settings say, when the display's desktop position differs from
+	// r_placed (the one last acted on; updated).
+	static void place_window_on_display(const dxr::DisplayInfo &p_info, Rect2i &r_placed);
 
 	static void register_project_settings();
 	// Read at the CORE level, before Godot creates its window.
@@ -82,7 +141,22 @@ private:
 	static DisplayXRInterface *singleton;
 
 	bool check_renderer() const;
-	void place_window_on_display();
+	bool initialize_on_openxr_module(DisplayXROpenXRExtension *p_extension);
+	// Common to both paths once the session runs.
+	void add_rig_tracker(const StringName &p_name);
+	void set_vsync_for_session(bool p_running);
+	void emit_session_events(const std::vector<dxr::SessionEvent> &p_events);
+	void set_eye_tracking_signalled(bool p_tracking);
+	void apply_queued_requests();
+	// What the script API reads: the plugin's own session and views, or the
+	// ones the OpenXR wrapper follows.
+	const DisplayXROpenXRExtension *openxr_extension() const;
+	const dxr::Session &active_session() const;
+	dxr::Session &active_session();
+	const dxr::FrameViews &active_views() const;
+	Size2i active_render_size() const;
+	uint32_t active_view_count() const { return openxr_module ? 2 : view_count; }
+	bool is_rig_tracker(const StringName &p_tracker_name) const { return p_tracker_name == rig_tracker_name; }
 	void update_render_target(bool p_force);
 	bool recreate_swapchain(uint32_t p_width, uint32_t p_height, uint32_t p_layers);
 	void handle_events();
@@ -93,16 +167,31 @@ private:
 	dxr::Session session;
 	dxr::OverlayWindow overlay;
 	dxr::SwapchainD3D12 swapchain;
+	dxr::WindowLayers window_layers;
+	std::vector<DisplayXRWindowUI *> window_uis;
+	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame
+	std::vector<const XrCompositionLayerBaseHeader *> frame_layers; // reused each frame
+	std::vector<dxr::SessionEvent> events; // reused each frame
 
 	RenderingDevice *rd = nullptr;
 	ID3D12Device *d3d_device = nullptr;
 	ID3D12CommandQueue *d3d_queue = nullptr;
 
-	Ref<XRPositionalTracker> head_tracker;
+	StringName rig_tracker_name;
+	Ref<XRPositionalTracker> rig_tracker;
 
 	bool initialized = false;
+	bool openxr_module = false;
 	bool vsync_changed = false;
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
+	Rect2i window_placed;
+	// When the runtime stopped the plugin's own session (ticks, ms), -1 while
+	// it runs. Stopped for too long: back to 2D.
+	int64_t stopped_since_ms = -1;
+
+	// Requests made before the session runs, applied when it starts (-1 none).
+	int queued_display_mode = -1;
+	int queued_eye_tracking_mode = -1;
 
 	// Render target. Recreated when the window size or the mode changes.
 	Size2i render_size = Size2i(0, 0);
@@ -110,14 +199,20 @@ private:
 	Size2i wanted_size = Size2i(0, 0);
 	uint32_t wanted_views = 2;
 	int wanted_frames = 0;
-	int display_info_poll_frames = 0;
+	// The last size the runtime refused a swapchain for; not retried until
+	// the wanted size changes.
+	Size2i failed_size = Size2i(0, 0);
+	uint32_t failed_views = 0;
 
 	// This frame.
 	dxr::RigParams rig;
-	dxr::LocatedView views[2];
-	bool have_views = false;
-	bool eye_tracking = false;
+	dxr::FrameViews frame_views;
 	bool rendered = false;
+	bool signalled_eye_tracking = false;
+
+	// get_display_info(), rebuilt when what it reports changes.
+	mutable Dictionary display_info_cache;
+	mutable uint64_t display_info_key = 0;
 
 	// For the log.
 	int64_t frames_submitted = 0;
@@ -125,3 +220,6 @@ private:
 };
 
 } // namespace godot
+
+VARIANT_ENUM_CAST(DisplayXRInterface::EyeTrackingMode);
+VARIANT_ENUM_CAST(DisplayXRInterface::ModeRequestDenial);

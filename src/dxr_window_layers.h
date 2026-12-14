@@ -1,0 +1,119 @@
+// Copyright 2026, The DisplayXR Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Window-space UI layers (XrCompositionLayerWindowSpaceDXR).
+//
+// Each DisplayXRWindowUI renders its canvas into a viewport of its own. Every
+// frame, after Godot has drawn, that viewport's texture is copied into an
+// OpenXR swapchain of the same size, and the runtime composites the image
+// over the 3D views, across the whole window, at the node's disparity.
+//
+// The swapchains are made here with plain OpenXR calls on the active session
+// (the plugin's own, or Godot's OpenXR module's), so their images can be
+// copy targets: a GPU copy on Godot's RenderingDevice (D3D12, Vulkan), or
+// glCopyImageSubData on the Compatibility renderer.
+
+#pragma once
+
+#include "dxr_common.h"
+
+#include <godot_cpp/variant/rid.hpp>
+#include <godot_cpp/variant/vector2i.hpp>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace dxr {
+
+class Session;
+
+enum class GraphicsApi {
+	D3D12,
+	VULKAN,
+	OPENGL,
+};
+
+// A swapchain Godot can copy a texture into.
+class LayerSwapchain {
+public:
+	virtual ~LayerSwapchain() = default;
+
+	// Acquires and waits for the next image.
+	virtual bool acquire() = 0;
+	// Copies p_texture (a RenderingServer texture of the swapchain's size)
+	// into the acquired image, on the render thread's command stream.
+	virtual bool copy_from(const godot::RID &p_texture) = 0;
+	virtual void release() = 0;
+	virtual XrSwapchain get_handle() const = 0;
+};
+
+// Makes a swapchain of the given size, or returns nullptr.
+using LayerSwapchainFactory = std::function<std::unique_ptr<LayerSwapchain>(uint32_t p_width, uint32_t p_height)>;
+
+// A one-layer 8-bit RGBA swapchain on p_session for Godot's graphics API.
+std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height);
+
+// What a DisplayXRWindowUI hands over each frame.
+struct WindowLayerSource {
+	uint64_t id = 0; // the node's instance id
+	godot::RID texture; // RenderingServer texture of its viewport
+	godot::Vector2i size;
+	float disparity = 0.0f; // fraction of the window width; 0 = screen depth
+	int order = 0; // its canvas layer: higher draws on top
+};
+
+
+class WindowLayers {
+public:
+	void set_factory(LayerSwapchainFactory p_factory) { factory = std::move(p_factory); }
+	bool has_factory() const { return (bool)factory; }
+
+	// Render thread, after Godot has drawn the frame: a swapchain per source
+	// (made or remade at the source's size), the source copied into it. The
+	// images stay acquired until release().
+	void render(const std::vector<WindowLayerSource> &p_sources);
+	// Releases the images render() acquired. Before xrEndFrame.
+	void release();
+	// Forgets last frame's layers; call when a frame starts, so a frame that
+	// does not reach render() submits none.
+	void begin_frame() { submitted.clear(); }
+
+	// The layers render() filled this frame, bottom first.
+	uint32_t get_count() const { return (uint32_t)submitted.size(); }
+	const XrCompositionLayerBaseHeader *const *get_layers() const { return submitted.data(); }
+
+	// Drops every swapchain. The caller makes sure the GPU is done with them.
+	void clear();
+
+private:
+	struct Layer {
+		uint64_t id = 0;
+		godot::Vector2i size;
+		std::unique_ptr<LayerSwapchain> swapchain;
+		bool acquired = false;
+		bool failed = false; // no swapchain could be made at this size
+		XrCompositionLayerWindowSpaceDXR info = {};
+	};
+	struct Retired {
+		std::unique_ptr<LayerSwapchain> swapchain;
+		uint32_t frames = 0;
+	};
+	// Frames a replaced swapchain is kept, so frames still in flight on the
+	// GPU never write to a destroyed image.
+	static constexpr uint32_t RETIRE_FRAMES = 4;
+
+	static bool is_drawable(const WindowLayerSource &p_source);
+	Layer *find(uint64_t p_id);
+	// A layer for the source, with a swapchain of its size (none if that
+	// failed).
+	void find_or_make(const WindowLayerSource &p_source);
+	void retire(std::unique_ptr<LayerSwapchain> p_swapchain);
+
+	LayerSwapchainFactory factory;
+	std::vector<Layer> layers;
+	std::vector<Retired> retired;
+	std::vector<const XrCompositionLayerBaseHeader *> submitted;
+};
+
+} // namespace dxr

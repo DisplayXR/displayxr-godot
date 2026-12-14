@@ -58,7 +58,7 @@ jobs:
           echo "Pinned displayxr-runtime ABI ref: $PIN"
           BASE="https://raw.githubusercontent.com/DisplayXR/displayxr-runtime/$PIN/src/external/openxr_includes/openxr"
           VEND="src/thirdparty/openxr"
-          HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h"
+          HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h XR_DXR_atlas_capture.h"
           rc=0
           for h in $HEADERS; do
             if ! curl -fsSL "$BASE/$h" -o "/tmp/$h"; then
@@ -75,7 +75,24 @@ jobs:
           exit $rc
 
   build:
-    runs-on: windows-latest
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            flags: ""
+            files: project/addons/displayxr/bin/*.dll
+          - name: linux
+            os: ubuntu-22.04
+            flags: platform=linux arch=x86_64
+            files: project/addons/displayxr/bin/*.so
+          - name: android
+            os: ubuntu-22.04
+            flags: platform=android arch=arm64
+            files: project/addons/displayxr/bin/*.so
     steps:
       - uses: actions/checkout@v5
         with:
@@ -88,15 +105,21 @@ jobs:
       - name: Install SCons
         run: python -m pip install --quiet scons
 
+      - name: Use the runner's newest NDK
+        if: matrix.name == 'android'
+        shell: bash
+        run: echo "NDK_FLAG=ndk_version=$(basename "$ANDROID_NDK_LATEST_HOME")" >> "$GITHUB_ENV"
+
       - name: Build (debug and release)
+        shell: bash
         run: |
-          python -m SCons target=template_debug -j4
-          python -m SCons target=template_release -j4
+          python -m SCons ${{ matrix.flags }} ${NDK_FLAG:-} target=template_debug -j4
+          python -m SCons ${{ matrix.flags }} ${NDK_FLAG:-} target=template_release -j4
 
       - name: Upload the addon
         uses: actions/upload-artifact@v4
         with:
-          name: displayxr-godot-addon
+          name: displayxr-godot-addon-${{ matrix.name }}
           path: |
             project/addons/displayxr/displayxr.gdextension
-            project/addons/displayxr/bin/*.dll
+            ${{ matrix.files }}

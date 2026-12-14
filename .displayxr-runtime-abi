@@ -15,5 +15,6 @@
 # The plugin is a downstream consumer of the wire protocol, released on its own
 # cadence. This file is the only coupling between the two repos.
 
-# display_info spec 28, view_rig spec 5, win32_window_binding spec 9.
+# display_info spec 28, view_rig spec 5, win32_window_binding spec 9,
+# atlas_capture spec 3.
 76caf217ef50bb8d656e2fe04e1fdadf505b57c6

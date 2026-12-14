@@ -1,9 +1,14 @@
 // Copyright 2026, The DisplayXR Project
 // SPDX-License-Identifier: Apache-2.0
+//
+// The rig nodes: session following, the plain camera and the rig values.
+// Picking is in displayxr_rig_picking.cpp.
 
 #include "displayxr_rig.h"
 
 #include "displayxr_interface.h"
+#include "displayxr_openxr.h"
+#include "dxr_settings.h"
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -13,6 +18,24 @@
 #include <cmath>
 
 using namespace godot;
+
+namespace {
+
+constexpr float MIN_VIEWER_DISTANCE = 1.0e-3f;
+
+// Camera3D's notifications (not exposed to extensions).
+constexpr int NOTIFICATION_CAMERA_BECAME_CURRENT = 50;
+constexpr int NOTIFICATION_CAMERA_LOST_CURRENT = 51;
+
+bool is_editor() {
+	return Engine::get_singleton()->is_editor_hint();
+}
+
+float clamp_factor(float p_value) {
+	return p_value < 0.0f ? 0.0f : p_value;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // DisplayXRRig
@@ -25,50 +48,170 @@ void DisplayXRRig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ipd_factor"), &DisplayXRRig::get_ipd_factor);
 	ClassDB::bind_method(D_METHOD("set_parallax_factor", "value"), &DisplayXRRig::set_parallax_factor);
 	ClassDB::bind_method(D_METHOD("get_parallax_factor"), &DisplayXRRig::get_parallax_factor);
+	ClassDB::bind_method(D_METHOD("set_stereo_object_picking", "enabled"), &DisplayXRRig::set_stereo_object_picking);
+	ClassDB::bind_method(D_METHOD("get_stereo_object_picking"), &DisplayXRRig::get_stereo_object_picking);
 	ClassDB::bind_method(D_METHOD("start"), &DisplayXRRig::start);
+	ClassDB::bind_method(D_METHOD("is_xr_active"), &DisplayXRRig::is_xr_active);
+
+	ClassDB::bind_method(D_METHOD("project_stereo_ray_origin", "screen_point", "eye"), &DisplayXRRig::project_stereo_ray_origin, DEFVAL(EYE_CENTER));
+	ClassDB::bind_method(D_METHOD("project_stereo_ray_normal", "screen_point", "eye"), &DisplayXRRig::project_stereo_ray_normal, DEFVAL(EYE_CENTER));
+	ClassDB::bind_method(D_METHOD("project_stereo_position", "screen_point", "z_depth", "eye"), &DisplayXRRig::project_stereo_position, DEFVAL(EYE_CENTER));
+	ClassDB::bind_method(D_METHOD("unproject_stereo_position", "world_point", "eye"), &DisplayXRRig::unproject_stereo_position, DEFVAL(EYE_CENTER));
+	ClassDB::bind_method(D_METHOD("is_stereo_position_behind", "world_point", "eye"), &DisplayXRRig::is_stereo_position_behind, DEFVAL(EYE_CENTER));
+	ClassDB::bind_method(D_METHOD("get_eye_transform", "eye"), &DisplayXRRig::get_eye_transform, DEFVAL(EYE_CENTER));
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_start"), "set_auto_start", "get_auto_start");
 	ADD_GROUP("Stereo", "");
+	// Hints for the camera rig; the display rig narrows them to [0, 1].
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ipd_factor", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_ipd_factor", "get_ipd_factor");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "parallax_factor", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_parallax_factor", "get_parallax_factor");
+	ADD_GROUP("Picking", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stereo_object_picking"), "set_stereo_object_picking", "get_stereo_object_picking");
+
+	BIND_ENUM_CONSTANT(EYE_CENTER);
+	BIND_ENUM_CONSTANT(EYE_LEFT);
+	BIND_ENUM_CONSTANT(EYE_RIGHT);
 }
 
-void DisplayXRRig::_ready() {
-	if (Engine::get_singleton()->is_editor_hint()) {
-		return;
-	}
-	// XR cameras must keep updating while the game is paused.
-	set_process_mode(PROCESS_MODE_ALWAYS);
-	set_process(true);
-	apply_fallback_projection();
-	if (auto_start) {
-		start();
+void DisplayXRRig::_validate_property(PropertyInfo &p_property) const {
+	// The rig owns the projection: its own fov / display values set it, and
+	// the views come from the runtime. It frames by height.
+	if (p_property.name == StringName("fov") || p_property.name == StringName("projection") ||
+			p_property.name == StringName("size") || p_property.name == StringName("frustum_offset")) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	} else if (p_property.name == StringName("keep_aspect")) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 }
 
-void DisplayXRRig::apply_fallback_projection() {
-	// XRCamera3D never sets a projection of its own (XR supplies it), so as
-	// a plain 2D camera it needs one set here.
-	RenderingServer::get_singleton()->camera_set_perspective(get_camera_rid(), get_fallback_fov(), get_near(), get_far());
+void DisplayXRRig::_notification(int p_what) {
+	// Native notifications (Camera3D's, XRCamera3D's) run before these.
+	switch (p_what) {
+		case NOTIFICATION_READY: {
+			set_notify_transform(true);
+			// The game has it on already (XRCamera3D); the editor preview
+			// follows near / far changes through it.
+			set_process_internal(true);
+			rig_changed();
+			if (auto_start && !is_editor()) {
+				start();
+			}
+		} break;
+		case NOTIFICATION_CAMERA_BECAME_CURRENT:
+		case NOTIFICATION_CAMERA_LOST_CURRENT: {
+			// Camera3D resets internal processing here (off in the editor).
+			set_process_internal(true);
+		} break;
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			if (is_editor()) {
+				update_plain_camera();
+			} else {
+				process_rig();
+				update_picking_takeover();
+			}
+		} break;
+		case NOTIFICATION_TRANSFORM_CHANGED: {
+			// Camera3D has just set the rendering server's transform to the node.
+			plain_eye_applied = false;
+			apply_plain_eye();
+		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			release_picking();
+			plain_eye_applied = false;
+		} break;
+	}
+}
+
+PackedStringArray DisplayXRRig::_get_configuration_warnings() const {
+	// The project settings DisplayXR needs (Godot itself warns when the node
+	// is not under an XROrigin3D).
+	PackedStringArray warnings;
+	if (!(bool)dxr::get_setting("xr/shaders/enabled", false)) {
+		warnings.push_back("Turn on Project Settings > XR > Shaders > Enabled: Godot compiles the shaders that render both views only with it on.");
+	}
+	if ((bool)dxr::get_setting("xr/openxr/enabled", false)) {
+		return warnings; // Godot's OpenXR module: any renderer and driver.
+	}
+	// The plugin's own session (Windows): Direct3D 12, Forward+ or Mobile.
+	if (String(dxr::get_setting("rendering/renderer/rendering_method", "forward_plus")) == "gl_compatibility") {
+		warnings.push_back("DisplayXR's own session needs the Forward+ or Mobile renderer. For the Compatibility renderer, turn on XR > OpenXR > Enabled.");
+	}
+	if (String(dxr::get_setting("rendering/rendering_device/driver.windows", "d3d12")) != "d3d12") {
+		warnings.push_back("DisplayXR's own session runs on Direct3D 12: set Rendering > Rendering Device > Driver (Windows) to d3d12, or turn on XR > OpenXR > Enabled for any driver.");
+	}
+	return warnings;
+}
+
+void DisplayXRRig::set_ipd_factor(float p_value) {
+	ipd_factor = clamp_factor(p_value);
+}
+
+void DisplayXRRig::set_parallax_factor(float p_value) {
+	parallax_factor = clamp_factor(p_value);
+}
+
+void DisplayXRRig::set_stereo_object_picking(bool p_enabled) {
+	stereo_object_picking = p_enabled;
+	if (!p_enabled) {
+		release_picking();
+	}
+}
+
+void DisplayXRRig::rig_changed() {
+	update_gizmos();
+	update_plain_camera();
 }
 
 bool DisplayXRRig::start() {
+	if (is_editor() || !is_inside_tree()) {
+		return false;
+	}
 	DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
 	if (!xr) {
 		return false;
 	}
 	if (!xr->is_initialized() && !xr->initialize()) {
-		xr_active = false;
-		apply_fallback_projection();
-		return false;
+		return false; // stays a plain camera
 	}
+	attach(xr);
 	make_current();
-	get_viewport()->set_use_xr(true);
-	xr_active = true;
-	// Before the next frame's views are located: node _process runs after
-	// the XR server's.
+	Viewport *viewport = get_viewport();
+	if (!viewport->is_using_xr()) {
+		viewport->set_use_xr(true);
+		enabled_viewport_xr = true;
+	}
+	// For the next frame's views: the scene processes after the XR server.
 	push_rig(xr);
+	// Before the next physics frame: Godot turns its own object picking off
+	// for good the first time it picks in stereo.
+	update_picking_takeover();
 	return true;
+}
+
+void DisplayXRRig::attach(const DisplayXRInterface *p_xr) {
+	// On Godot's OpenXR module the "head" tracker follows the runtime's head
+	// pose and would move the node; the rig tracker never gets a pose.
+	set_tracker(p_xr->is_openxr_module() ? StringName(DisplayXROpenXRExtension::RIG_TRACKER) : StringName("head"));
+	xr_active = true;
+	// The views are relative to the node: the rendering server's camera goes
+	// back to it.
+	if (plain_eye_applied && is_inside_tree()) {
+		RenderingServer::get_singleton()->camera_set_transform(get_camera_rid(), get_camera_transform());
+	}
+	plain_eye_applied = false;
+}
+
+void DisplayXRRig::detach() {
+	xr_active = false;
+	// A rig in a SubViewport: the interface only resets the main viewport.
+	if (enabled_viewport_xr) {
+		enabled_viewport_xr = false;
+		if (Viewport *viewport = get_viewport()) {
+			viewport->set_use_xr(false);
+		}
+	}
+	update_plain_camera();
+	apply_plain_eye();
 }
 
 void DisplayXRRig::push_rig(DisplayXRInterface *p_xr) const {
@@ -79,25 +222,66 @@ void DisplayXRRig::push_rig(DisplayXRInterface *p_xr) const {
 	p_xr->set_rig(params);
 }
 
-void DisplayXRRig::_process(double p_delta) {
-	if (Engine::get_singleton()->is_editor_hint()) {
-		return;
-	}
+void DisplayXRRig::process_rig() {
 	DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
-	if (!xr) {
-		return;
-	}
-	if (xr_active && !xr->is_initialized()) {
-		// DisplayXR stopped (session lost): render as a normal camera.
-		xr_active = false;
+	const bool running = xr && xr->is_initialized();
+	if (running != xr_active) {
+		if (running) {
+			// Started by another rig or a script: ready to take over when
+			// made current.
+			attach(xr);
+			update_picking_takeover();
+		} else {
+			// DisplayXR stopped (a fallback to 2D): a plain camera again.
+			detach();
+		}
 	}
 	if (!xr_active) {
-		apply_fallback_projection();
+		update_plain_camera();
 		return;
 	}
+	// The current camera's rig drives the views: make_current() on another
+	// rig switches to it.
 	if (is_current()) {
 		push_rig(xr);
 	}
+}
+
+void DisplayXRRig::update_plain_camera() {
+	if (xr_active) {
+		return;
+	}
+	dxr::EyeFrustum frustum;
+	get_plain_frustum(1.0f, frustum);
+	const real_t z_near = get_near();
+	const real_t z_far = get_far();
+	const bool centred = std::abs(frustum.tan_up + frustum.tan_down) < 1.0e-6f &&
+			std::abs(frustum.tan_left + frustum.tan_right) < 1.0e-6f;
+	// Camera3D skips both when nothing changed.
+	if (centred) {
+		set_perspective((real_t)Math::rad_to_deg(2.0 * std::atan((double)frustum.tan_up)), z_near, z_far);
+	} else {
+		const Vector2 offset(0.5f * (frustum.tan_left + frustum.tan_right) * z_near, 0.5f * (frustum.tan_up + frustum.tan_down) * z_near);
+		set_frustum((frustum.tan_up - frustum.tan_down) * z_near, offset, z_near, z_far);
+	}
+	if (frustum.pose != plain_eye) {
+		plain_eye = frustum.pose;
+		plain_eye_applied = false;
+		apply_plain_eye();
+	}
+}
+
+void DisplayXRRig::apply_plain_eye() {
+	// Camera3D sets the rendering server's camera to the node on every
+	// transform change; an eye off the node is set again after it.
+	if (xr_active || plain_eye_applied || !is_inside_tree()) {
+		return;
+	}
+	const bool at_node = plain_eye == Transform3D();
+	if (!at_node) {
+		RenderingServer::get_singleton()->camera_set_transform(get_camera_rid(), get_camera_transform() * plain_eye);
+	}
+	plain_eye_applied = !at_node;
 }
 
 // ---------------------------------------------------------------------------
@@ -120,10 +304,16 @@ void DisplayXRCamera::_bind_methods() {
 
 void DisplayXRCamera::set_convergence_distance(float p_value) {
 	convergence_distance = p_value < 0.0f ? 0.0f : p_value;
+	update_gizmos();
 }
 
 void DisplayXRCamera::set_vertical_fov(float p_degrees) {
 	vertical_fov = p_degrees < 1.0f ? 1.0f : (p_degrees > 179.0f ? 179.0f : p_degrees);
+	rig_changed();
+}
+
+void DisplayXRCamera::set_scale_depth_with_convergence(bool p_enabled) {
+	scale_depth_with_convergence = p_enabled;
 }
 
 void DisplayXRCamera::fill_rig(dxr::RigParams &r_rig) const {
@@ -131,6 +321,15 @@ void DisplayXRCamera::fill_rig(dxr::RigParams &r_rig) const {
 	r_rig.convergence_diopters = convergence_distance > 0.0f ? 1.0f / convergence_distance : 0.0f;
 	r_rig.vertical_fov = vertical_fov * (float)(Math::PI / 180.0);
 	r_rig.scale_depth_with_convergence = scale_depth_with_convergence;
+}
+
+void DisplayXRCamera::get_plain_frustum(float p_aspect, dxr::EyeFrustum &r_frustum) const {
+	const float half = std::tan(0.5f * vertical_fov * (float)(Math::PI / 180.0));
+	r_frustum.pose = Transform3D();
+	r_frustum.tan_up = half;
+	r_frustum.tan_down = -half;
+	r_frustum.tan_right = half * p_aspect;
+	r_frustum.tan_left = -half * p_aspect;
 }
 
 // ---------------------------------------------------------------------------
@@ -142,10 +341,55 @@ void DisplayXRDisplay::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_virtual_display_height"), &DisplayXRDisplay::get_virtual_display_height);
 	ClassDB::bind_method(D_METHOD("set_perspective_factor", "value"), &DisplayXRDisplay::set_perspective_factor);
 	ClassDB::bind_method(D_METHOD("get_perspective_factor"), &DisplayXRDisplay::get_perspective_factor);
+	ClassDB::bind_method(D_METHOD("get_effective_display_height"), &DisplayXRDisplay::get_effective_display_height);
+	ClassDB::bind_method(D_METHOD("get_nominal_viewer"), &DisplayXRDisplay::get_nominal_viewer);
 
 	ADD_GROUP("Display Rig", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_display_height", PROPERTY_HINT_RANGE, "0,100,0.001,or_greater,suffix:m"), "set_virtual_display_height", "get_virtual_display_height");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "perspective_factor", PROPERTY_HINT_RANGE, "0.1,10,0.01"), "set_perspective_factor", "get_perspective_factor");
+}
+
+void DisplayXRDisplay::_validate_property(PropertyInfo &p_property) const {
+	// The display rig's stereo factors are fractions of the real ones.
+	if (p_property.name == StringName("ipd_factor") || p_property.name == StringName("parallax_factor")) {
+		p_property.hint_string = "0,1,0.01";
+	}
+}
+
+void DisplayXRDisplay::set_virtual_display_height(float p_value) {
+	virtual_display_height = p_value < 0.0f ? 0.0f : p_value;
+	rig_changed();
+}
+
+void DisplayXRDisplay::set_perspective_factor(float p_value) {
+	perspective_factor = p_value < 0.1f ? 0.1f : (p_value > 10.0f ? 10.0f : p_value);
+	rig_changed();
+}
+
+float DisplayXRDisplay::get_effective_display_height() const {
+	if (virtual_display_height > 0.0f) {
+		return virtual_display_height;
+	}
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	if (xr && xr->get_native_display_info().valid && xr->get_native_display_info().height_m > 0.0f) {
+		return xr->get_native_display_info().height_m;
+	}
+	return dxr::DEFAULT_DISPLAY_HEIGHT_M;
+}
+
+Vector3 DisplayXRDisplay::get_nominal_viewer() const {
+	float physical_height = dxr::DEFAULT_DISPLAY_HEIGHT_M;
+	XrVector3f viewer = { 0.0f, 0.0f, dxr::DEFAULT_VIEWER_DISTANCE_M };
+	if (const DisplayXRInterface *xr = DisplayXRInterface::get_singleton()) {
+		const dxr::DisplayInfo &info = xr->get_native_display_info();
+		if (info.valid && info.height_m > 0.0f) {
+			physical_height = info.height_m;
+			viewer = info.nominal_viewer;
+		}
+	}
+	// Metres to world units, then the perspective factor (it scales the eye).
+	const float scale = (virtual_display_height > 0.0f ? virtual_display_height / physical_height : 1.0f) * perspective_factor;
+	return Vector3(viewer.x, viewer.y, viewer.z) * scale;
 }
 
 void DisplayXRDisplay::fill_rig(dxr::RigParams &r_rig) const {
@@ -157,20 +401,17 @@ void DisplayXRDisplay::fill_rig(dxr::RigParams &r_rig) const {
 	r_rig.perspective_factor = perspective_factor;
 }
 
-float DisplayXRDisplay::get_fallback_fov() const {
-	// As seen from the nominal viewer: the display fills the view vertically.
-	float height = 0.194f;
-	float distance = 0.6f;
-	if (DisplayXRInterface *xr = DisplayXRInterface::get_singleton()) {
-		Dictionary info = xr->get_display_info();
-		if ((bool)info.get("valid", false)) {
-			Vector2 size = info["size_meters"];
-			Vector3 viewer = info["nominal_viewer"];
-			if (size.y > 0.0f && viewer.z > 0.0f) {
-				height = size.y;
-				distance = viewer.z;
-			}
-		}
-	}
-	return (float)(2.0 * std::atan(0.5 * height / distance) * 180.0 / Math::PI);
+void DisplayXRDisplay::get_plain_frustum(float p_aspect, dxr::EyeFrustum &r_frustum) const {
+	// The eye at the nominal viewer, the window the virtual display: rows
+	// framed exactly, columns from the viewport's aspect.
+	const float height = get_effective_display_height();
+	const Vector3 viewer = get_nominal_viewer();
+	const float distance = viewer.z > MIN_VIEWER_DISTANCE ? viewer.z : MIN_VIEWER_DISTANCE;
+	r_frustum.pose = Transform3D(Basis(), viewer);
+	r_frustum.tan_up = (0.5f * height - viewer.y) / distance;
+	r_frustum.tan_down = (-0.5f * height - viewer.y) / distance;
+	const float half_width = 0.5f * (r_frustum.tan_up - r_frustum.tan_down) * p_aspect;
+	const float centre_x = -viewer.x / distance;
+	r_frustum.tan_left = centre_x - half_width;
+	r_frustum.tan_right = centre_x + half_width;
 }

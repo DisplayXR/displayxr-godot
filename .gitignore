@@ -1,5 +1,8 @@
 # Godot
 project/.godot/
+# Godot writes its default OpenXR action map on the first OpenXR run; the
+# sample uses no controllers.
+project/openxr_action_map.tres
 
 # Build output
 project/addons/displayxr/bin/
@@ -16,3 +19,4 @@ __pycache__/
 # Editors
 .vs/
 .vscode/
+src/gen/

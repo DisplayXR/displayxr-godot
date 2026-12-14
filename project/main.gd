@@ -1,27 +1,34 @@
 extends Node3D
-## DisplayXR sample: a few objects at different depths in front of a
-## DisplayXRCamera.
+## DisplayXR sample: a few objects at different depths, seen through a
+## camera-centric rig (DisplayXRCamera) or a display-centric one
+## (DisplayXRDisplay, a virtual window at the green ring).
 ##
 ## Keys:
 ##   V          switch the display between 2D and 3D
-##   WASD / QE  move the camera
-##   Up / Down  convergence distance
-##   F1         print the display info
+##   R          switch between the camera rig and the display rig
+##   T          switch eye tracking between managed and manual
+##   WASD / QE  move the rig
+##   Up / Down  convergence distance (camera rig)
+##   F1         print the display info and the viewer position
+##   F2         capture the runtime's atlas to a PNG
 ##   Esc        quit
 
-@onready var camera: DisplayXRCamera = $XROrigin3D/DisplayXRCamera
+@onready var camera_rig: DisplayXRCamera = $XROrigin3D/DisplayXRCamera
+@onready var display_rig: DisplayXRDisplay = $XROrigin3D/DisplayXRDisplay
 @onready var spinner: Node3D = $Spinner
 
-var xr: XRInterface
+## The script API, also while DisplayXR is not running.
+var xr := DisplayXRInterface.get_singleton()
+var manual_eye_tracking := false
 
 
 func _ready() -> void:
-	xr = XRServer.find_interface("DisplayXR")
-	if xr and xr.is_initialized():
+	xr.display_mode_changed.connect(_on_display_mode_changed)
+	xr.display_mode_request_denied.connect(_on_display_mode_request_denied)
+	xr.eye_tracking_changed.connect(_on_eye_tracking_changed)
+	xr.session_lost.connect(func(): print("DisplayXR sample: session lost, now 2D"))
+	if xr.is_initialized():
 		print("DisplayXR sample: 3D is running")
-		xr.display_mode_changed.connect(_on_display_mode_changed)
-		xr.display_mode_request_denied.connect(_on_display_mode_request_denied)
-		xr.session_lost.connect(func(): print("DisplayXR sample: session lost, now 2D"))
 	else:
 		print("DisplayXR sample: DisplayXR did not start, rendering in 2D")
 
@@ -37,7 +44,11 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S): move.z += 1.0
 	if Input.is_key_pressed(KEY_Q): move.y -= 1.0
 	if Input.is_key_pressed(KEY_E): move.y += 1.0
-	camera.position += move * delta * 1.5
+	current_rig().position += move * delta * 1.5
+
+
+func current_rig() -> DisplayXRRig:
+	return camera_rig if camera_rig.is_current() else display_rig
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -47,24 +58,45 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_ESCAPE:
 			get_tree().quit()
 		KEY_V:
-			if xr and xr.is_initialized():
+			if xr.is_initialized():
 				var want_3d: bool = not xr.is_display_3d()
 				print("DisplayXR sample: requesting ", "3D" if want_3d else "2D")
 				xr.request_display_mode(want_3d)
+		KEY_R:
+			# The current camera's rig drives the views.
+			var next: DisplayXRRig = display_rig if camera_rig.is_current() else camera_rig
+			next.make_current()
+			print("DisplayXR sample: now on the ", "display" if next == display_rig else "camera", " rig")
+		KEY_T:
+			if xr.is_initialized():
+				manual_eye_tracking = not manual_eye_tracking
+				var mode := DisplayXRInterface.EYE_TRACKING_MANUAL if manual_eye_tracking else DisplayXRInterface.EYE_TRACKING_MANAGED
+				var ok: bool = xr.request_eye_tracking_mode(mode)
+				print("DisplayXR sample: eye tracking ", "manual" if manual_eye_tracking else "managed", "" if ok else " (not supported)")
 		KEY_UP:
-			camera.convergence_distance += 0.25
-			print("DisplayXR sample: convergence distance ", camera.convergence_distance)
+			camera_rig.convergence_distance += 0.25
+			print("DisplayXR sample: convergence distance ", camera_rig.convergence_distance)
 		KEY_DOWN:
-			camera.convergence_distance = max(0.25, camera.convergence_distance - 0.25)
-			print("DisplayXR sample: convergence distance ", camera.convergence_distance)
+			camera_rig.convergence_distance = max(0.25, camera_rig.convergence_distance - 0.25)
+			print("DisplayXR sample: convergence distance ", camera_rig.convergence_distance)
 		KEY_F1:
 			if xr:
 				print(JSON.stringify(xr.get_display_info(), "  "))
+				print("DisplayXR sample: viewer at ", current_rig().to_global(xr.get_viewer_position()),
+						" (", xr.get_physical_eye_positions(), " m from the display centre)")
+		KEY_F2:
+			if xr.is_initialized():
+				var capture: Dictionary = xr.capture_atlas()
+				print("DisplayXR sample: atlas capture ", capture if not capture.is_empty() else "not available")
 
 
 func _on_display_mode_changed(is_3d: bool) -> void:
 	print("DisplayXR sample: display is now ", "3D" if is_3d else "2D")
 
 
-func _on_display_mode_request_denied(requested_3d: int, reason: int) -> void:
-	print("DisplayXR sample: mode request denied (reason ", reason, ")")
+func _on_display_mode_request_denied(requested_3d: bool, reason: DisplayXRInterface.ModeRequestDenial) -> void:
+	print("DisplayXR sample: ", "3D" if requested_3d else "2D", " request denied (reason ", reason, ")")
+
+
+func _on_eye_tracking_changed(is_tracking: bool) -> void:
+	print("DisplayXR sample: eye tracking ", "on" if is_tracking else "off")

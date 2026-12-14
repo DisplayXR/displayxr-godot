@@ -118,38 +118,6 @@ RECT overlay_rect(HWND p_parent) {
 
 } // namespace
 
-bool make_process_per_monitor_dpi_aware() {
-	// Loaded by name: these exist from Windows 10 1607 / 1703 on.
-	HMODULE user32 = GetModuleHandleW(L"user32.dll");
-	if (!user32) {
-		return false;
-	}
-	typedef BOOL(WINAPI * SetContextFn)(HANDLE);
-	typedef HANDLE(WINAPI * GetThreadContextFn)();
-	typedef int(WINAPI * GetAwarenessFn)(HANDLE);
-	auto set_context = (SetContextFn)(void *)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
-	auto get_thread_context = (GetThreadContextFn)(void *)GetProcAddress(user32, "GetThreadDpiAwarenessContext");
-	auto get_awareness = (GetAwarenessFn)(void *)GetProcAddress(user32, "GetAwarenessFromDpiAwarenessContext");
-	if (!set_context || !get_thread_context || !get_awareness) {
-		log_warn("this Windows version cannot make the game per-monitor DPI aware; on a 3D display with another scale than the main monitor the image will be stretched.");
-		return false;
-	}
-
-	const HANDLE PER_MONITOR_AWARE_V2 = (HANDLE)(intptr_t)-4; // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-	const int AWARENESS_PER_MONITOR = 2; // DPI_AWARENESS_PER_MONITOR_AWARE
-	if (set_context(PER_MONITOR_AWARE_V2)) {
-		log_info("the game is per-monitor DPI aware.");
-		return true;
-	}
-	// Already set (by a manifest or the host): fine if it is per-monitor.
-	if (get_awareness(get_thread_context()) == AWARENESS_PER_MONITOR) {
-		return true;
-	}
-	log_warn("could not make the game per-monitor DPI aware (error ", (int64_t)GetLastError(),
-			"); on a 3D display with another scale than the main monitor the image will be stretched.");
-	return false;
-}
-
 bool OverlayWindow::create(void *p_parent_hwnd) {
 	destroy();
 	if (!p_parent_hwnd || !register_class()) {
@@ -205,10 +173,6 @@ void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
 }
 
 #else
-
-bool make_process_per_monitor_dpi_aware() {
-	return true;
-}
 
 bool OverlayWindow::create(void *) {
 	return false;

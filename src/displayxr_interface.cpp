@@ -3,19 +3,23 @@
 
 #include "displayxr_interface.h"
 
+#include "displayxr_openxr.h"
+#include "displayxr_window_ui.h"
+#include "dxr_platform.h"
+#include "dxr_settings.h"
+
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
-#include <godot_cpp/core/math.hpp>
 #include <godot_cpp/variant/projection.hpp>
 
 #include <algorithm>
-#include <cmath>
 
 #ifdef _WIN32
 #include "dxr_d3d12.h"
@@ -33,51 +37,23 @@ const char *SETTING_DISABLE_VSYNC = "displayxr/rendering/disable_vsync";
 // wanted size has been stable this many frames, so a window drag does not
 // rebuild the swapchain every frame.
 constexpr int STABLE_FRAMES_BEFORE_RESIZE = 3;
-// While the display size is unknown, ask the runtime again about once a second.
-constexpr int DISPLAY_INFO_POLL_FRAMES = 60;
+
+// After STOPPING the runtime normally answers xrEndSession with READY (the
+// session goes on) or EXITING (the app quits) at once. A session that stays
+// stopped this long leaves the child window over a game that renders nothing,
+// so the game goes back to 2D.
+constexpr int64_t STOPPED_FALLBACK_MS = 3000;
 
 bool get_setting_bool(const char *p_name, bool p_default) {
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (!ps || !ps->has_setting(p_name)) {
-		return p_default;
-	}
-	return (bool)ps->get_setting(p_name);
-}
-
-void add_bool_setting(const char *p_name, bool p_default) {
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (!ps) {
-		return;
-	}
-	if (!ps->has_setting(p_name)) {
-		ps->set_setting(p_name, p_default);
-	}
-	ps->set_initial_value(p_name, p_default);
-	ps->set_as_basic(p_name, true);
-	Dictionary info;
-	info["name"] = p_name;
-	info["type"] = Variant::BOOL;
-	ps->add_property_info(info);
-}
-
-Transform3D to_transform(const XrPosef &p_pose) {
-	const Quaternion q(p_pose.orientation.x, p_pose.orientation.y, p_pose.orientation.z, p_pose.orientation.w);
-	return Transform3D(Basis(q.normalized()), Vector3(p_pose.position.x, p_pose.position.y, p_pose.position.z));
-}
-
-Projection to_projection(const XrFovf &p_fov, double p_near, double p_far) {
-	const double l = std::tan(p_fov.angleLeft) * p_near;
-	const double r = std::tan(p_fov.angleRight) * p_near;
-	const double b = std::tan(p_fov.angleDown) * p_near;
-	const double t = std::tan(p_fov.angleUp) * p_near;
-	return Projection::create_frustum(l, r, b, t, p_near, p_far);
+	return (bool)dxr::get_setting(p_name, p_default);
 }
 
 } // namespace
 
 DisplayXRInterface *DisplayXRInterface::singleton = nullptr;
 
-DisplayXRInterface::DisplayXRInterface() {
+DisplayXRInterface::DisplayXRInterface() :
+		rig_tracker_name("head") {
 	singleton = this;
 }
 
@@ -92,24 +68,46 @@ DisplayXRInterface::~DisplayXRInterface() {
 }
 
 void DisplayXRInterface::_bind_methods() {
+	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_singleton"), &DisplayXRInterface::get_singleton_ref);
+	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("is_runtime_available"), &DisplayXRInterface::is_runtime_available);
+	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
 	ClassDB::bind_method(D_METHOD("is_display_3d"), &DisplayXRInterface::is_display_3d);
 	ClassDB::bind_method(D_METHOD("request_display_mode", "mode_3d"), &DisplayXRInterface::request_display_mode);
 	ClassDB::bind_method(D_METHOD("get_display_info"), &DisplayXRInterface::get_display_info);
 	ClassDB::bind_method(D_METHOD("is_eye_tracking"), &DisplayXRInterface::is_eye_tracking);
-	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
-	ClassDB::bind_method(D_METHOD("_fall_back_to_2d_deferred"), &DisplayXRInterface::teardown);
+	ClassDB::bind_method(D_METHOD("get_eye_tracking_mode"), &DisplayXRInterface::get_eye_tracking_mode);
+	ClassDB::bind_method(D_METHOD("request_eye_tracking_mode", "mode"), &DisplayXRInterface::request_eye_tracking_mode);
+	ClassDB::bind_method(D_METHOD("get_eye_positions"), &DisplayXRInterface::get_eye_positions);
+	ClassDB::bind_method(D_METHOD("get_viewer_position"), &DisplayXRInterface::get_viewer_position);
+	ClassDB::bind_method(D_METHOD("get_physical_eye_positions"), &DisplayXRInterface::get_physical_eye_positions);
+	ClassDB::bind_method(D_METHOD("capture_atlas", "path_prefix", "projection_only"), &DisplayXRInterface::capture_atlas, DEFVAL(String()), DEFVAL(false));
 
-	ADD_SIGNAL(MethodInfo("display_mode_changed", PropertyInfo(Variant::BOOL, "is_3d")));
-	ADD_SIGNAL(MethodInfo("display_mode_request_denied", PropertyInfo(Variant::INT, "requested_3d"), PropertyInfo(Variant::INT, "reason")));
+	ADD_SIGNAL(MethodInfo("session_started"));
 	ADD_SIGNAL(MethodInfo("session_stopped"));
 	ADD_SIGNAL(MethodInfo("session_lost"));
+	ADD_SIGNAL(MethodInfo("display_mode_changed", PropertyInfo(Variant::BOOL, "is_3d")));
+	ADD_SIGNAL(MethodInfo("display_mode_request_denied", PropertyInfo(Variant::BOOL, "requested_3d"),
+			PropertyInfo(Variant::INT, "reason", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_CLASS_IS_ENUM, "DisplayXRInterface.ModeRequestDenial")));
+	ADD_SIGNAL(MethodInfo("hardware_display_state_changed", PropertyInfo(Variant::BOOL, "is_3d")));
+	ADD_SIGNAL(MethodInfo("eye_tracking_changed", PropertyInfo(Variant::BOOL, "is_tracking")));
+
+	BIND_ENUM_CONSTANT(EYE_TRACKING_MANAGED);
+	BIND_ENUM_CONSTANT(EYE_TRACKING_MANUAL);
+	BIND_ENUM_CONSTANT(DENIED_UNKNOWN);
+	BIND_ENUM_CONSTANT(DENIED_WORKSPACE_OWNS_MODE);
+	BIND_ENUM_CONSTANT(DENIED_NOT_FOCUSED);
+	BIND_ENUM_CONSTANT(DENIED_NO_DISPLAY_PROCESSOR);
+	BIND_ENUM_CONSTANT(DENIED_BY_DISPLAY);
+	BIND_ENUM_CONSTANT(DENIED_RELAY_OWNS_MODE);
+	BIND_ENUM_CONSTANT(DENIED_TOO_FEW_VIEWS);
+	BIND_ENUM_CONSTANT(DENIED_WINDOW_HIDDEN);
 }
 
 void DisplayXRInterface::register_project_settings() {
-	add_bool_setting(SETTING_MOVE_TO_DISPLAY, true);
-	add_bool_setting(SETTING_FULLSCREEN, true);
-	add_bool_setting(SETTING_DISABLE_VSYNC, true);
-	add_bool_setting(SETTING_PER_MONITOR_DPI, true);
+	dxr::add_setting(SETTING_MOVE_TO_DISPLAY, true);
+	dxr::add_setting(SETTING_FULLSCREEN, true);
+	dxr::add_setting(SETTING_DISABLE_VSYNC, true);
+	dxr::add_setting(SETTING_PER_MONITOR_DPI, true);
 }
 
 StringName DisplayXRInterface::_get_name() const {
@@ -127,19 +125,30 @@ bool DisplayXRInterface::_is_initialized() const {
 bool DisplayXRInterface::check_renderer() const {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs || !rs->get_rendering_device()) {
-		dxr::log_error("needs the Forward+ or Mobile renderer (the Compatibility renderer has no RenderingDevice).");
+		dxr::log_error("the plugin's own session needs Forward+ or Mobile on Direct3D 12. For the Compatibility renderer, turn on XR > OpenXR > Enabled.");
 		return false;
 	}
 	const String driver = rs->get_current_rendering_driver_name();
 	if (driver != "d3d12") {
-		dxr::log_error("needs the Direct3D 12 driver, but Godot runs on '", driver,
-				"'. Set Project Settings > Rendering > Rendering Device > Driver (Windows) to d3d12.");
+		dxr::log_error("the plugin's own session needs the Direct3D 12 driver, but Godot runs on '", driver,
+				"'. Set Rendering > Rendering Device > Driver (Windows) to d3d12, or turn on XR > OpenXR > Enabled for any driver.");
 		return false;
 	}
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (ps && ps->has_setting("rendering/driver/threads/thread_model") &&
-			(int)ps->get_setting("rendering/driver/threads/thread_model") == 2) {
-		dxr::log_warn("the separate render thread model is not supported yet; use Safe.");
+	// Godot compiles the multiview shaders that draw both views only with XR
+	// on: --xr-mode on, or without --xr-mode, XR > Shaders > Enabled.
+	const int xr_mode = dxr::xr_mode_argument();
+	const bool xr_shaders = xr_mode >= 0 ? xr_mode == 1 : get_setting_bool("xr/shaders/enabled", false);
+	if (!xr_shaders) {
+		if (xr_mode == 0) {
+			dxr::log_error("--xr-mode off also turns off Godot's XR shaders, which the plugin's own session needs. Leave --xr-mode out; with XR > OpenXR > Enabled off the plugin runs its own session.");
+		} else {
+			dxr::log_error("the plugin's own session needs XR > Shaders > Enabled on.");
+		}
+		return false;
+	}
+	if (dxr::is_render_thread_separate()) {
+		dxr::log_error("DisplayXR does not support the separate render thread yet; set Rendering > Driver > Thread Model to Safe.");
+		return false;
 	}
 	return true;
 }
@@ -152,22 +161,15 @@ bool DisplayXRInterface::_initialize() {
 		dxr::log_info("not started in the editor; run the project to see 3D.");
 		return false;
 	}
+	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+		// Godot's OpenXR module is on: it owns the runtime and the session.
+		return initialize_on_openxr_module(ext);
+	}
+#ifndef _WIN32
+	dxr::log_warn("on this platform DisplayXR runs on Godot's OpenXR module: turn on Project Settings > XR > OpenXR > Enabled. Continuing in 2D.");
+	return false;
+#endif
 	if (!check_renderer()) {
-		return false;
-	}
-
-	if (!runtime.load()) {
-		dxr::log_warn("runtime not found; continuing in 2D.");
-		return false;
-	}
-
-	String app_name;
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (ps && ps->has_setting("application/config/name")) {
-		app_name = ps->get_setting("application/config/name");
-	}
-	if (!session.init_instance(runtime, app_name)) {
-		teardown();
 		return false;
 	}
 
@@ -179,19 +181,40 @@ bool DisplayXRInterface::_initialize() {
 		teardown();
 		return false;
 	}
+#ifdef _WIN32
+	// The session runs on Godot's device, so the runtime must pick Godot's
+	// GPU. It reads DXR_D3D_FORCE_GPU at the graphics requirements call; set
+	// before the DLL loads, so its CRT sees it however it links.
+	const uint64_t godot_luid = dxr::pack_luid(d3d_device->GetAdapterLuid());
+	dxr::steer_runtime_to_adapter(godot_luid);
+#endif
+
+	if (!runtime.load()) {
+		dxr::log_warn("runtime not found; continuing in 2D.");
+		teardown();
+		return false;
+	}
+
+	if (!session.init_instance(runtime, dxr::get_setting("application/config/name", String()))) {
+		teardown();
+		return false;
+	}
 
 #ifdef _WIN32
 	uint64_t want_luid = 0;
-	if (session.get_d3d12_requirements(want_luid)) {
-		if (dxr::pack_luid(d3d_device->GetAdapterLuid()) != want_luid) {
-			// The runtime may still cope (it copies across adapters on hybrid
-			// laptops), so this is not fatal. Godot's --gpu-index picks the GPU.
-			dxr::log_warn("Godot renders on a different GPU than the one the runtime asks for.");
-		}
+	if (session.get_d3d12_requirements(want_luid) && want_luid != 0 && want_luid != godot_luid) {
+		// The image would cross adapters. In the Unity plugin that presented
+		// black while the session looked healthy (displayxr-unity #240), so
+		// the session is not started (as there, #241).
+		dxr::log_error("Godot renders on another GPU than the one the runtime uses, so nothing would reach the 3D display; continuing in 2D. ",
+				"Run Godot on the runtime's GPU (Windows Settings > System > Display > Graphics, or --gpu-index), ",
+				"or point the runtime at Godot's GPU with DXR_D3D_FORCE_GPU.");
+		teardown();
+		return false;
 	}
 #endif
 
-	place_window_on_display();
+	place_window_on_display(session.get_display_info(), window_placed);
 
 	DisplayServer *ds = DisplayServer::get_singleton();
 	void *game_hwnd = (void *)ds->window_get_native_handle(DisplayServer::WINDOW_HANDLE, 0);
@@ -207,22 +230,10 @@ bool DisplayXRInterface::_initialize() {
 	}
 #endif
 
-	// XRCamera3D only asks the interface for its views while a tracker with
-	// its name exists. No pose is ever set, so the camera stays where the
-	// scene puts it.
-	head_tracker.instantiate();
-	head_tracker->set_tracker_type(XRServer::TRACKER_HEAD);
-	head_tracker->set_tracker_name("head");
-	XRServer::get_singleton()->add_tracker(head_tracker);
-
-	// xrWaitFrame paces the loop; Godot's own vsync on top would halve it.
-	if (get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
-		previous_vsync = ds->window_get_vsync_mode(0);
-		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
-			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
-			vsync_changed = true;
-		}
-	}
+	add_rig_tracker(StringName("head"));
+	window_layers.set_factory([this](uint32_t p_width, uint32_t p_height) {
+		return dxr::make_layer_swapchain(session, dxr::GraphicsApi::D3D12, p_width, p_height);
+	});
 
 	initialized = true;
 	XRServer *xr_server = XRServer::get_singleton();
@@ -235,6 +246,62 @@ bool DisplayXRInterface::_initialize() {
 	return true;
 }
 
+bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p_extension) {
+	XRServer *xr_server = XRServer::get_singleton();
+	Ref<XRInterface> openxr = xr_server->find_interface("OpenXR");
+	if (openxr.is_null() || !openxr->is_initialized() || !p_extension->is_active()) {
+		dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
+		return false;
+	}
+
+	if (dxr::is_render_thread_separate()) {
+		return false; // the wrapper has said why
+	}
+	// Not "head": on this path that tracker follows the runtime's head pose.
+	add_rig_tracker(StringName(DisplayXROpenXRExtension::RIG_TRACKER));
+
+	openxr_module = true;
+	initialized = true;
+	if (p_extension->get_session().is_session_running()) {
+		// Godot's session ran before the interface started: its start event
+		// went by.
+		set_vsync_for_session(true);
+		apply_queued_requests();
+	}
+	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ").");
+	return true;
+}
+
+void DisplayXRInterface::add_rig_tracker(const StringName &p_name) {
+	// XRCamera3D only asks for its views while a tracker of its name exists.
+	// The tracker never gets a pose, so the rig node stays where the scene
+	// puts it.
+	rig_tracker_name = p_name;
+	rig_tracker.instantiate();
+	rig_tracker->set_tracker_type(XRServer::TRACKER_HEAD);
+	rig_tracker->set_tracker_name(p_name);
+	XRServer::get_singleton()->add_tracker(rig_tracker);
+}
+
+void DisplayXRInterface::set_vsync_for_session(bool p_running) {
+	// While the session runs, xrWaitFrame paces the loop and Godot's own vsync
+	// on top would halve it. Otherwise nothing paces it: vsync comes back.
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds) {
+		return;
+	}
+	if (p_running && !vsync_changed && get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
+		previous_vsync = ds->window_get_vsync_mode(0);
+		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
+			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
+			vsync_changed = true;
+		}
+	} else if (!p_running && vsync_changed) {
+		ds->window_set_vsync_mode(previous_vsync, 0);
+		vsync_changed = false;
+	}
+}
+
 void DisplayXRInterface::_uninitialize() {
 	teardown();
 }
@@ -244,36 +311,47 @@ void DisplayXRInterface::teardown() {
 		dxr::wait_queue_idle(d3d_device, d3d_queue);
 	}
 	swapchain.destroy();
+	window_layers.clear();
+	window_layers.set_factory(nullptr);
 	session.shutdown();
 	overlay.destroy();
-	runtime.unload();
+	// The runtime DLL stays loaded (see dxr_runtime.h).
 
 	XRServer *xr_server = XRServer::get_singleton();
 	if (xr_server) {
-		if (head_tracker.is_valid()) {
-			xr_server->remove_tracker(head_tracker);
+		if (rig_tracker.is_valid()) {
+			xr_server->remove_tracker(rig_tracker);
 		}
 		if (initialized && xr_server->get_primary_interface().ptr() == this) {
 			xr_server->set_primary_interface(Ref<XRInterface>());
 		}
 	}
-	head_tracker.unref();
+	rig_tracker.unref();
 
-	if (vsync_changed && DisplayServer::get_singleton()) {
-		DisplayServer::get_singleton()->window_set_vsync_mode(previous_vsync, 0);
-	}
-	vsync_changed = false;
+	set_vsync_for_session(false);
 
 	const bool was_initialized = initialized;
+	const bool was_openxr_module = openxr_module;
 	initialized = false;
+	openxr_module = false;
 	rd = nullptr;
 	d3d_device = nullptr;
 	d3d_queue = nullptr;
 	render_size = Size2i(0, 0);
-	have_views = false;
+	failed_size = Size2i(0, 0);
+	failed_views = 0;
+	frame_views.clear();
+	signalled_eye_tracking = false;
+	window_placed = Rect2i();
+	stopped_since_ms = -1;
+	rig_tracker_name = StringName("head");
+	queued_display_mode = -1;
+	queued_eye_tracking_mode = -1;
 
 	if (was_initialized) {
-		dxr::log_info("submitted ", frames_submitted, " frame(s) with an image, ", frames_empty, " without.");
+		if (!was_openxr_module) {
+			dxr::log_info("submitted ", frames_submitted, " frame(s) with an image, ", frames_empty, " without.");
+		}
 		frames_submitted = 0;
 		frames_empty = 0;
 		// Back to a plain 2D view in the game window.
@@ -285,10 +363,20 @@ void DisplayXRInterface::teardown() {
 	}
 }
 
-void DisplayXRInterface::place_window_on_display() {
+void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
 #ifdef _WIN32
-	const dxr::DisplayInfo &info = session.get_display_info();
-	if (!info.has_desktop_origin || !get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
+	// Acted on once per desktop position: when the runtime first knows it, and
+	// again if the panel moves (another monitor layout, a hotplug).
+	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
+	if (!info.has_desktop_origin || where == r_placed) {
+		return;
+	}
+	r_placed = where;
+	if (!get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
+		return;
+	}
+	if (!info.panel_confirmed) {
+		dxr::log_info("the runtime found no 3D panel on the desktop (it reports the main monitor); the window stays where it is.");
 		return;
 	}
 	// Run from the editor, the game window sits inside the editor's Game tab
@@ -299,19 +387,17 @@ void DisplayXRInterface::place_window_on_display() {
 		return;
 	}
 	DisplayServer *ds = DisplayServer::get_singleton();
-	// Godot's screen positions are relative to the top-left of the virtual
-	// desktop; the runtime reports absolute virtual-desktop pixels. Both are
-	// physical pixels (Godot is per-monitor DPI aware).
-	const Vector2i origin(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-	const Vector2i panel(info.desktop_left, info.desktop_top);
-	int screen = -1;
-	for (int i = 0; i < ds->get_screen_count(); i++) {
-		if (ds->screen_get_position(i) + origin == panel) {
-			screen = i;
-			break;
-		}
-	}
-	if (screen < 0) {
+	// The runtime's rect is in physical pixels, which Godot's own screen
+	// positions are only when the process became per-monitor DPI aware. So
+	// the monitor is found natively, per-monitor aware, and Godot moves the
+	// window by screen index, in its own coordinates (it also keeps its
+	// fullscreen state that way). The rect's centre, or the origin when only
+	// that is known.
+	const Vector2i panel = info.desktop_width > 0 && info.desktop_height > 0
+			? Vector2i(info.desktop_left + info.desktop_width / 2, info.desktop_top + info.desktop_height / 2)
+			: Vector2i(info.desktop_left, info.desktop_top);
+	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+	if (screen < 0 || screen >= ds->get_screen_count()) {
 		dxr::log_warn("no screen at the 3D display's position (", panel, "); the window stays where it is.");
 		return;
 	}
@@ -336,18 +422,11 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 		return; // Minimized.
 	}
 
-	// Per-view size = window client size x the active mode's view scale
-	// (a 2x1 3D mode renders each eye at half width and half height).
-	float scale_x = session.get_display_info().recommended_scale_x;
-	float scale_y = session.get_display_info().recommended_scale_y;
-	uint32_t views_wanted = 2;
-	if (const dxr::RenderingMode *mode = session.get_active_mode()) {
-		scale_x = mode->scale_x;
-		scale_y = mode->scale_y;
-		// A one-tile mode (2D) shows only view 0: render it alone.
-		views_wanted = (mode->tile_columns * mode->tile_rows) > 1 ? 2 : 1;
-	}
-	const Size2i size(std::max(1, (int)std::lround(window_w * scale_x)), std::max(1, (int)std::lround(window_h * scale_y)));
+	// A 2x1 3D mode renders each eye at half width and half height; a 2D mode
+	// renders view 0 alone, at the window size.
+	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
+	const Size2i size(layout.width, layout.height);
+	const uint32_t views_wanted = layout.views;
 
 	if (size == render_size && views_wanted == view_count && swapchain.is_valid()) {
 		wanted_frames = 0;
@@ -362,7 +441,16 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 		return;
 	}
 	wanted_frames = 0;
-	recreate_swapchain((uint32_t)size.x, (uint32_t)size.y, views_wanted);
+	if (size == failed_size && views_wanted == failed_views) {
+		return; // refused before; tried again when the wanted size changes
+	}
+	if (recreate_swapchain((uint32_t)size.x, (uint32_t)size.y, views_wanted)) {
+		failed_size = Size2i(0, 0);
+		failed_views = 0;
+	} else {
+		failed_size = size;
+		failed_views = views_wanted;
+	}
 }
 
 bool DisplayXRInterface::recreate_swapchain(uint32_t p_width, uint32_t p_height, uint32_t p_layers) {
@@ -381,22 +469,46 @@ bool DisplayXRInterface::recreate_swapchain(uint32_t p_width, uint32_t p_height,
 }
 
 void DisplayXRInterface::handle_events() {
-	std::vector<dxr::SessionEvent> events;
+	events.clear();
 	session.poll_events(events);
 	for (const dxr::SessionEvent &e : events) {
+		if (e.type == dxr::SessionEvent::MODE_CHANGED || e.type == dxr::SessionEvent::HARDWARE_STATE_CHANGED) {
+			// The layout follows in update_render_target().
+			session.refresh_display_info();
+		}
+	}
+	emit_session_events(events);
+}
+
+void DisplayXRInterface::emit_session_events(const std::vector<dxr::SessionEvent> &p_events) {
+	for (const dxr::SessionEvent &e : p_events) {
 		switch (e.type) {
+			case dxr::SessionEvent::SESSION_STARTED:
+				stopped_since_ms = -1;
+				set_vsync_for_session(true);
+				apply_queued_requests();
+				emit_signal("session_started");
+				break;
 			case dxr::SessionEvent::MODE_CHANGED:
-				// The layout follows in update_render_target().
-				session.refresh_display_info();
 				emit_signal("display_mode_changed", e.value != 0);
 				break;
 			case dxr::SessionEvent::MODE_REQUEST_DENIED:
-				emit_signal("display_mode_request_denied", e.value, e.reason);
+				emit_signal("display_mode_request_denied", e.value != 0,
+						e.reason >= DENIED_WORKSPACE_OWNS_MODE && e.reason <= DENIED_WINDOW_HIDDEN ? (ModeRequestDenial)e.reason : DENIED_UNKNOWN);
 				break;
 			case dxr::SessionEvent::HARDWARE_STATE_CHANGED:
-				session.refresh_display_info();
+				emit_signal("hardware_display_state_changed", e.value != 0);
+				break;
+			case dxr::SessionEvent::EYE_TRACKING_CHANGED:
+				set_eye_tracking_signalled(e.value != 0);
 				break;
 			case dxr::SessionEvent::SESSION_STOPPED:
+				// Nothing paces the loop without frames: vsync comes back.
+				set_vsync_for_session(false);
+				if (!openxr_module) {
+					// Godot's OpenXR module runs its own session's lifecycle.
+					stopped_since_ms = (int64_t)Time::get_singleton()->get_ticks_msec();
+				}
 				emit_signal("session_stopped");
 				break;
 			case dxr::SessionEvent::SESSION_LOST:
@@ -414,51 +526,73 @@ void DisplayXRInterface::handle_events() {
 	}
 }
 
+void DisplayXRInterface::apply_queued_requests() {
+	dxr::Session &s = active_session();
+	if (queued_eye_tracking_mode >= 0) {
+		s.request_eye_tracking_mode(queued_eye_tracking_mode == EYE_TRACKING_MANUAL);
+		queued_eye_tracking_mode = -1;
+	}
+	if (queued_display_mode >= 0) {
+		const bool want_3d = queued_display_mode == 1;
+		queued_display_mode = -1;
+		if (is_display_3d() != want_3d) {
+			s.request_display_mode(want_3d);
+		}
+	}
+}
+
 void DisplayXRInterface::fall_back_to_2d(const char *p_why) {
 	dxr::log_warn(p_why, "; continuing in 2D.");
 	// Not from inside XRServer's process loop: at the end of the frame.
-	call_deferred("_fall_back_to_2d_deferred");
+	callable_mp(this, &DisplayXRInterface::teardown).call_deferred();
 }
 
 void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
 	}
-	handle_events();
-	if (!session.get_display_info().valid && ++display_info_poll_frames >= DISPLAY_INFO_POLL_FRAMES) {
-		display_info_poll_frames = 0;
-		session.refresh_display_info();
-	}
-	if (session.is_lost()) {
-		have_views = false;
-		return;
-	}
-	update_render_target(false);
-	if (!session.is_session_running()) {
-		return;
-	}
-	if (!session.wait_frame()) {
-		return;
-	}
-	bool tracking = false;
-	if (session.locate_views(rig, views, tracking)) {
-		if (!have_views || frames_submitted == 120) {
-			for (int i = 0; i < 2; i++) {
-				const XrPosef &p = views[i].pose;
-				const XrFovf &f = views[i].fov;
-				dxr::log_info("view ", i, ": eye (", p.position.x, ", ", p.position.y, ", ", p.position.z, "), fov L/R/U/D ",
-						Math::rad_to_deg(f.angleLeft), " / ", Math::rad_to_deg(f.angleRight), " / ",
-						Math::rad_to_deg(f.angleUp), " / ", Math::rad_to_deg(f.angleDown), " deg",
-						tracking ? " (eye tracked)" : "");
+	if (openxr_module) {
+		// Godot's OpenXR module runs the frame (the wrapper locates the views);
+		// only pass the events on.
+		events.clear();
+		if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+			ext->take_events(events);
+		}
+		emit_session_events(events);
+	} else {
+		handle_events();
+		session.poll_display_info();
+		place_window_on_display(session.get_display_info(), window_placed);
+		if (session.is_lost()) {
+			frame_views.clear();
+		} else {
+			if (stopped_since_ms >= 0 && (int64_t)Time::get_singleton()->get_ticks_msec() - stopped_since_ms > STOPPED_FALLBACK_MS) {
+				stopped_since_ms = -1;
+				fall_back_to_2d("the runtime stopped the session and did not start it again");
+			}
+			update_render_target(false);
+			dxr::LocatedFrame located;
+			if (session.is_session_running() && session.wait_frame() && session.locate_views(rig, located)) {
+				frame_views.set(located);
 			}
 		}
-		have_views = true;
-		eye_tracking = tracking;
+	}
+	// A teardown above (session lost or stopped) is deferred, so this still
+	// runs on a valid interface. The runtime's event and the located views
+	// agree on the tracking state; whichever comes first signals it.
+	set_eye_tracking_signalled(is_eye_tracking());
+}
+
+void DisplayXRInterface::set_eye_tracking_signalled(bool p_tracking) {
+	if (p_tracking != signalled_eye_tracking) {
+		signalled_eye_tracking = p_tracking;
+		emit_signal("eye_tracking_changed", p_tracking);
 	}
 }
 
 void DisplayXRInterface::_pre_render() {
 	rendered = false;
+	window_layers.begin_frame();
 	if (!initialized || !session.is_frame_waited()) {
 		return;
 	}
@@ -466,7 +600,7 @@ void DisplayXRInterface::_pre_render() {
 }
 
 bool DisplayXRInterface::_pre_draw_viewport(const RID &p_render_target) {
-	if (!initialized || !session.is_frame_begun() || !session.should_render() || !have_views || !swapchain.is_valid()) {
+	if (!initialized || !session.is_frame_begun() || !session.should_render() || !frame_views.is_valid() || !swapchain.is_valid()) {
 		return false;
 	}
 	return swapchain.acquire();
@@ -479,9 +613,14 @@ RID DisplayXRInterface::_get_color_texture() {
 void DisplayXRInterface::_post_draw_viewport(const RID &p_render_target, const Rect2 &p_screen_rect) {
 	// Nothing is blitted to Godot's own window: the overlay covers it and the
 	// runtime presents the woven image there.
-	if (swapchain.is_acquired()) {
-		rendered = true;
+	if (!swapchain.is_acquired()) {
+		return;
 	}
+	rendered = true;
+	// The window UI viewports were drawn before this one (Godot draws child
+	// viewports first); copy them into their layers in this frame's commands.
+	collect_window_layers(layer_sources);
+	window_layers.render(layer_sources);
 }
 
 void DisplayXRInterface::_end_frame() {
@@ -492,6 +631,7 @@ void DisplayXRInterface::_end_frame() {
 	// shares, so the image can be released now.
 	const bool have_image = swapchain.is_acquired() && rendered;
 	swapchain.release();
+	window_layers.release();
 
 	if (!have_image) {
 		session.end_frame(nullptr, 0);
@@ -505,8 +645,8 @@ void DisplayXRInterface::_end_frame() {
 		{ XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW } };
 	for (uint32_t i = 0; i < 2; i++) {
 		const uint32_t src = view_count > 1 ? i : 0;
-		proj_views[i].pose = views[src].pose;
-		proj_views[i].fov = views[src].fov;
+		proj_views[i].pose = frame_views.view(src).pose;
+		proj_views[i].fov = frame_views.view(src).fov;
 		proj_views[i].subImage.swapchain = swapchain.get_handle();
 		proj_views[i].subImage.imageRect.offset = { 0, 0 };
 		proj_views[i].subImage.imageRect.extent = { (int32_t)swapchain.get_width(), (int32_t)swapchain.get_height() };
@@ -517,8 +657,10 @@ void DisplayXRInterface::_end_frame() {
 	layer.space = session.get_space();
 	layer.viewCount = 2;
 	layer.views = proj_views;
-	const XrCompositionLayerBaseHeader *layers[] = { (const XrCompositionLayerBaseHeader *)&layer };
-	if (session.end_frame(layers, 1)) {
+	frame_layers.clear();
+	frame_layers.push_back((const XrCompositionLayerBaseHeader *)&layer);
+	frame_layers.insert(frame_layers.end(), window_layers.get_layers(), window_layers.get_layers() + window_layers.get_count());
+	if (session.end_frame(frame_layers.data(), (uint32_t)frame_layers.size())) {
 		if (frames_submitted++ == 0) {
 			dxr::log_info("first frame submitted (", render_size.x, " x ", render_size.y, ", ", (int64_t)view_count, " view(s)).");
 		}
@@ -526,11 +668,11 @@ void DisplayXRInterface::_end_frame() {
 }
 
 Vector2 DisplayXRInterface::_get_render_target_size() {
-	return Vector2(render_size);
+	return Vector2(active_render_size());
 }
 
 uint32_t DisplayXRInterface::_get_view_count() {
-	return view_count;
+	return active_view_count();
 }
 
 Transform3D DisplayXRInterface::_get_camera_transform() {
@@ -539,61 +681,145 @@ Transform3D DisplayXRInterface::_get_camera_transform() {
 }
 
 TypedArray<Transform3D> DisplayXRInterface::_get_camera_offsets(const StringName &p_tracker_name) {
-	TypedArray<Transform3D> offsets;
-	for (uint32_t i = 0; i < view_count; i++) {
-		offsets.push_back(have_views ? to_transform(views[i].pose) : Transform3D());
+	// On the OpenXR module path Godot asks the OpenXR interface (the primary
+	// one), which asks the wrapper; this answers direct calls the same way.
+	if (!is_rig_tracker(p_tracker_name)) {
+		return TypedArray<Transform3D>();
 	}
-	return offsets;
+	return active_views().offsets(active_view_count());
 }
 
 TypedArray<Projection> DisplayXRInterface::_get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) {
-	TypedArray<Projection> projections;
-	for (uint32_t i = 0; i < view_count; i++) {
-		if (have_views) {
-			projections.push_back(to_projection(views[i].fov, p_z_near, p_z_far));
-		} else {
-			projections.push_back(Projection::create_perspective(60.0, p_aspect, p_z_near, p_z_far));
-		}
+	if (!is_rig_tracker(p_tracker_name)) {
+		return TypedArray<Projection>();
 	}
-	return projections;
+	return active_views().projections(active_view_count(), p_aspect, p_z_near, p_z_far);
 }
 
 Dictionary DisplayXRInterface::_get_system_info() const {
 	Dictionary info;
 	info["XRRuntimeName"] = "DisplayXR";
-	info["XRRuntimeVersion"] = runtime.get_library_path();
+	info["XRRuntimeVersion"] = openxr_module ? String("Godot OpenXR module") : runtime.get_library_path();
 	return info;
 }
 
 XRInterface::TrackingStatus DisplayXRInterface::_get_tracking_status() const {
-	return eye_tracking ? XRInterface::XR_NORMAL_TRACKING : XRInterface::XR_NOT_TRACKING;
+	return is_eye_tracking() ? XRInterface::XR_NORMAL_TRACKING : XRInterface::XR_NOT_TRACKING;
 }
 
 PackedStringArray DisplayXRInterface::_get_suggested_tracker_names() const {
 	PackedStringArray names;
-	names.push_back("head");
+	names.push_back(String(rig_tracker_name));
 	return names;
 }
 
+const DisplayXROpenXRExtension *DisplayXRInterface::openxr_extension() const {
+	return openxr_module ? DisplayXROpenXRExtension::get_singleton() : nullptr;
+}
+
+const dxr::Session &DisplayXRInterface::active_session() const {
+	const DisplayXROpenXRExtension *ext = openxr_extension();
+	return ext ? ext->get_session() : session;
+}
+
+dxr::Session &DisplayXRInterface::active_session() {
+	DisplayXROpenXRExtension *ext = openxr_module ? DisplayXROpenXRExtension::get_singleton() : nullptr;
+	return ext ? ext->get_session() : session;
+}
+
+const dxr::FrameViews &DisplayXRInterface::active_views() const {
+	const DisplayXROpenXRExtension *ext = openxr_extension();
+	return ext ? ext->get_views() : frame_views;
+}
+
+Size2i DisplayXRInterface::active_render_size() const {
+	const DisplayXROpenXRExtension *ext = openxr_extension();
+	return ext ? ext->get_render_size() : render_size;
+}
+
+void DisplayXRInterface::add_window_ui(DisplayXRWindowUI *p_ui) {
+	if (std::find(window_uis.begin(), window_uis.end(), p_ui) == window_uis.end()) {
+		window_uis.push_back(p_ui);
+	}
+}
+
+void DisplayXRInterface::remove_window_ui(DisplayXRWindowUI *p_ui) {
+	window_uis.erase(std::remove(window_uis.begin(), window_uis.end(), p_ui), window_uis.end());
+}
+
+bool DisplayXRInterface::are_window_layers_active() const {
+	if (!initialized) {
+		return false;
+	}
+	const DisplayXROpenXRExtension *ext = openxr_extension();
+	return ext ? ext->can_draw_window_layers() : window_layers.has_factory();
+}
+
+void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSource> &r_sources) const {
+	r_sources.clear();
+	dxr::WindowLayerSource source;
+	for (const DisplayXRWindowUI *ui : window_uis) {
+		if (!ui->get_layer_source(source)) {
+			continue;
+		}
+		// By canvas layer, bottom first; equal layers keep tree-entry order.
+		auto at = r_sources.end();
+		while (at != r_sources.begin() && (at - 1)->order > source.order) {
+			--at;
+		}
+		r_sources.insert(at, source);
+	}
+}
+
+void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
+	rig = p_rig;
+	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+		ext->set_rig(p_rig);
+	}
+}
+
+bool DisplayXRInterface::is_runtime_available() {
+	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+		if (ext->is_active()) {
+			return true;
+		}
+	}
+	return dxr::Runtime::probe();
+}
+
+bool DisplayXRInterface::is_session_running() const {
+	return initialized && active_session().is_session_running();
+}
+
 bool DisplayXRInterface::is_display_3d() const {
-	const dxr::RenderingMode *m = session.get_active_mode();
+	const dxr::RenderingMode *m = active_session().get_active_mode();
 	return m && m->hardware_3d && m->view_count >= 2;
 }
 
 bool DisplayXRInterface::request_display_mode(bool p_3d) {
-	if (!initialized) {
-		return false;
-	}
-	if (is_display_3d() == p_3d) {
-		// The runtime only reports actual changes; answer this one here.
-		call_deferred("emit_signal", "display_mode_changed", p_3d);
+	if (!is_session_running()) {
+		// Applied when the session starts (session_started).
+		queued_display_mode = p_3d ? 1 : 0;
 		return true;
 	}
-	return session.request_display_mode(p_3d);
+	if (is_display_3d() == p_3d) {
+		return true; // nothing to change, so no display_mode_changed
+	}
+	return active_session().request_display_mode(p_3d);
 }
 
 Dictionary DisplayXRInterface::get_display_info() const {
-	const dxr::DisplayInfo &d = session.get_display_info();
+	const dxr::Session &s = active_session();
+	const Size2i size = active_render_size();
+	// Rebuilt only when something it reports changed.
+	const uint64_t key = ((uint64_t)s.get_info_generation() << 32) ^ ((uint64_t)(uint32_t)size.x << 16) ^ (uint64_t)(uint32_t)size.y ^
+			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
+	if (key == display_info_key && !display_info_cache.is_empty()) {
+		return display_info_cache;
+	}
+	display_info_key = key;
+
+	const dxr::DisplayInfo &d = s.get_display_info();
 	Dictionary info;
 	info["valid"] = d.valid;
 	info["size_meters"] = Vector2(d.width_m, d.height_m);
@@ -602,9 +828,13 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["recommended_view_scale"] = Vector2(d.recommended_scale_x, d.recommended_scale_y);
 	if (d.has_desktop_origin) {
 		info["desktop_position"] = Vector2i(d.desktop_left, d.desktop_top);
+		info["panel_confirmed"] = d.panel_confirmed;
+	}
+	if (d.max_view_width > 0 && d.max_view_height > 0) {
+		info["max_view_size"] = Vector2i((int)d.max_view_width, (int)d.max_view_height);
 	}
 	Array modes;
-	for (const dxr::RenderingMode &m : session.get_modes()) {
+	for (const dxr::RenderingMode &m : s.get_modes()) {
 		Dictionary md;
 		md["index"] = (int64_t)m.index;
 		md["name"] = m.name;
@@ -616,7 +846,75 @@ Dictionary DisplayXRInterface::get_display_info() const {
 		modes.push_back(md);
 	}
 	info["modes"] = modes;
-	info["render_size"] = render_size;
-	info["view_count"] = (int64_t)view_count;
+	PackedStringArray eye_modes;
+	if (d.eye_tracking_modes & XR_EYE_TRACKING_MODE_CAPABILITY_MANAGED_BIT_DXR) {
+		eye_modes.push_back("managed");
+	}
+	if (d.eye_tracking_modes & XR_EYE_TRACKING_MODE_CAPABILITY_MANUAL_BIT_DXR) {
+		eye_modes.push_back("manual");
+	}
+	info["eye_tracking_modes"] = eye_modes;
+	if (d.eye_tracking_modes != 0) {
+		info["default_eye_tracking_mode"] = d.manual_eye_tracking_by_default ? "manual" : "managed";
+	}
+	info["can_capture_atlas"] = s.can_capture_atlas();
+	info["render_size"] = size;
+	info["view_count"] = (int64_t)active_view_count();
+	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
+	display_info_cache = info;
 	return info;
+}
+
+DisplayXRInterface::EyeTrackingMode DisplayXRInterface::get_eye_tracking_mode() const {
+	if (queued_eye_tracking_mode >= 0) {
+		return (EyeTrackingMode)queued_eye_tracking_mode;
+	}
+	return active_session().is_eye_tracking_manual() ? EYE_TRACKING_MANUAL : EYE_TRACKING_MANAGED;
+}
+
+bool DisplayXRInterface::request_eye_tracking_mode(EyeTrackingMode p_mode) {
+	const dxr::DisplayInfo &d = active_session().get_display_info();
+	const uint64_t wanted = p_mode == EYE_TRACKING_MANUAL ? XR_EYE_TRACKING_MODE_CAPABILITY_MANUAL_BIT_DXR : XR_EYE_TRACKING_MODE_CAPABILITY_MANAGED_BIT_DXR;
+	if (initialized && d.valid && (d.eye_tracking_modes & wanted) == 0) {
+		return false; // the display does not offer it
+	}
+	if (!is_session_running()) {
+		queued_eye_tracking_mode = p_mode; // applied when the session starts
+		return true;
+	}
+	return active_session().request_eye_tracking_mode(p_mode == EYE_TRACKING_MANUAL);
+}
+
+Vector3 DisplayXRInterface::get_viewer_position() const {
+	const dxr::FrameViews &v = active_views();
+	if (!v.is_valid()) {
+		return Vector3();
+	}
+	const XrVector3f &l = v.view(0).pose.position;
+	const XrVector3f &r = v.view(1).pose.position;
+	return Vector3(l.x + r.x, l.y + r.y, l.z + r.z) * 0.5f;
+}
+
+Dictionary DisplayXRInterface::capture_atlas(const String &p_path_prefix, bool p_projection_only) {
+	Dictionary result;
+	if (!initialized) {
+		return result;
+	}
+	// Default: user://displayxr_<time>, as an absolute path the runtime can
+	// open (it runs in this process, but does not know res:// or user://).
+	String prefix = p_path_prefix;
+	if (prefix.is_empty()) {
+		prefix = "user://displayxr_" + Time::get_singleton()->get_datetime_string_from_system().replace(":", "-");
+	}
+	prefix = ProjectSettings::get_singleton()->globalize_path(prefix);
+	dxr::AtlasCapture capture;
+	if (!active_session().capture_atlas(prefix.utf8().get_data(), p_projection_only, capture)) {
+		return result;
+	}
+	result["path_prefix"] = prefix;
+	result["atlas_size"] = Vector2i((int)capture.atlas_width, (int)capture.atlas_height);
+	result["view_size"] = Vector2i((int)capture.view_width, (int)capture.view_height);
+	result["tiles"] = Vector2i((int)capture.tile_columns, (int)capture.tile_rows);
+	dxr::log_info("capturing the atlas to ", prefix, "_atlas_*.png at the next frame.");
+	return result;
 }
