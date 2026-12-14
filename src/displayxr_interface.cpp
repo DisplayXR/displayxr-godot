@@ -56,6 +56,12 @@ bool get_setting_bool(const char *p_name, bool p_default) {
 	return (bool)dxr::get_setting(p_name, p_default);
 }
 
+bool root_renders_xr() {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	return root && root->is_using_xr();
+}
+
 } // namespace
 
 DisplayXRInterface *DisplayXRInterface::singleton = nullptr;
@@ -362,6 +368,7 @@ void DisplayXRInterface::teardown() {
 	input.stop();
 	session.shutdown();
 	overlay.destroy();
+	rig_in_subviewport = false; // a rig says it again when it starts
 	// The runtime DLL stays loaded (see dxr_runtime.h).
 
 	XRServer *xr_server = XRServer::get_singleton();
@@ -530,12 +537,13 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	// A rig in a SubViewport renders that SubViewport at the target size,
 	// which the root's 3D scale does not reach: it gets the view size. (The
 	// rig says so before it starts the interface, and turns its viewport's
-	// XR on only once the interface runs.)
+	// XR on only once the interface runs; once the root renders the views,
+	// that is what counts.)
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
 	Size2i size(layout.width, layout.height);
 	float scale_3d = 1.0f;
 	bool exact_3d = false;
-	if (keep_2d_size && !rig_in_subviewport) {
+	if (keep_2d_size && (!rig_in_subviewport || root_renders_xr())) {
 		// The larger axis ratio, so neither axis renders below the view (the
 		// other is then rendered larger and scaled down). Godot truncates
 		// target * scale to whole pixels, so half a pixel of the larger window
