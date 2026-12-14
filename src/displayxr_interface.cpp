@@ -538,9 +538,12 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	if (keep_2d_size && !rig_in_subviewport) {
 		// The larger axis ratio, so neither axis renders below the view (the
 		// other is then rendered larger and scaled down). Godot truncates
-		// target * scale to whole pixels, so half a pixel more keeps an odd
-		// size from coming out one pixel short.
-		scale_3d = std::clamp(std::max(((float)layout.width + 0.5f) / (float)window_w, ((float)layout.height + 0.5f) / (float)window_h), MIN_SCALE_3D, 1.0f);
+		// target * scale to whole pixels, so half a pixel of the larger window
+		// side more keeps an odd size from coming out one pixel short, while
+		// neither axis gains more than half a pixel (a whole multiple stays
+		// exact).
+		const float half_pixel = 0.5f / (float)std::max(window_w, window_h);
+		scale_3d = std::clamp(std::max((float)layout.width / (float)window_w, (float)layout.height / (float)window_h) + half_pixel, MIN_SCALE_3D, 1.0f);
 		// The window a whole multiple of the view on both axes.
 		exact_3d = window_w % layout.width == 0 && window_h % layout.height == 0 && window_w / layout.width == window_h / layout.height;
 		size = Size2i(window_w, window_h);
