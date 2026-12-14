@@ -364,7 +364,7 @@ void DisplayXRInterface::teardown() {
 	failed_views = 0;
 	frame_views.clear();
 	signalled_eye_tracking = false;
-	window_placed = Rect2i();
+	window_placed = dxr::WINDOW_NOT_PLACED;
 	stopped_since_ms = -1;
 	mode_switch.reset();
 	mode_switch_ticks_usec = 0;
@@ -407,7 +407,9 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	// Run from the editor, the game window sits inside the editor's Game tab
 	// (Godot passes the tab's window with --wid). It cannot move or go
 	// fullscreen there; it shows 3D where the editor window is.
-	if (OS::get_singleton()->get_cmdline_args().has("--wid")) {
+	// OS.get_cmdline_args() leaves Godot's own options out, so the process
+	// command line is read.
+	if (!dxr::command_line_value("--wid").empty()) {
 		dxr::log_info("the game runs inside the editor's Game tab; it shows 3D while that tab is on the 3D display.");
 		return;
 	}

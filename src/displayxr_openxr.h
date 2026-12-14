@@ -107,7 +107,7 @@ private:
 	dxr::RigChain godot_locate_chain; // chained on Godot's xrLocateViews
 	dxr::FrameViews frame_views;
 	Size2i render_size = Size2i(0, 0);
-	Rect2i window_placed; // the display position the window was last placed for
+	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
 
 	std::vector<dxr::SessionEvent> pending_events;
 

@@ -120,7 +120,7 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	}
 	// For the rig chained on Godot's own xrLocateViews.
 	get_openxr_api()->register_frame_info_extension(this);
-	window_placed = Rect2i();
+	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
 	start_window_layers();
 }

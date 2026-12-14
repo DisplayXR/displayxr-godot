@@ -12,6 +12,7 @@
 #include "dxr_common.h"
 #include "dxr_runtime.h"
 
+#include <godot_cpp/variant/rect2i.hpp>
 #include <godot_cpp/variant/string.hpp>
 
 #include <vector>
@@ -23,6 +24,11 @@ namespace dxr {
 constexpr float DEFAULT_DISPLAY_HEIGHT_M = 0.194f;
 constexpr float DEFAULT_DISPLAY_ASPECT = 16.0f / 9.0f;
 constexpr float DEFAULT_VIEWER_DISTANCE_M = 0.6f;
+
+// The display rect a game window was last placed for, before the first
+// placement. Not an all-zero rect: an older runtime reports a display at the
+// desktop origin as (0, 0).
+inline const godot::Rect2i WINDOW_NOT_PLACED = godot::Rect2i(0, 0, -1, -1);
 
 // What the runtime says about the physical display (XR_DXR_display_info).
 struct DisplayInfo {

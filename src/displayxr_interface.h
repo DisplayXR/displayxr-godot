@@ -201,7 +201,7 @@ private:
 	bool openxr_module = false;
 	bool vsync_changed = false;
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
-	Rect2i window_placed;
+	Rect2i window_placed = dxr::WINDOW_NOT_PLACED;
 	// When the runtime stopped the plugin's own session (ticks, ms), -1 while
 	// it runs. Stopped for too long: back to 2D.
 	int64_t stopped_since_ms = -1;
