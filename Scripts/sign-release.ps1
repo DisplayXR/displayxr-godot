@@ -54,7 +54,8 @@ function Split-SignCmd([string]$cmd) {
 }
 
 function Invoke-Sign($file) {
-    $parts = Split-SignCmd $SignCmd
+    # @(): a one-word result would come back as a bare string.
+    $parts = @(Split-SignCmd $SignCmd)
     if ($parts.Count -eq 0) { throw "SignCmd is empty" }
     $exe   = $parts[0]
     # A single-word SIGN_CMD (a bare signer path, no extra args) would make
