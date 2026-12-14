@@ -462,7 +462,11 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 - Linux, macOS and Android builds exist (Godot's OpenXR module path) but are
   not tried on a 3D display yet. On X11 and macOS the runtime presents into a
   child of the game window; under Wayland and on Android it opens its own
-  window (the Wayland and Android surface bindings are not chained yet).
+  window (the Wayland and Android surface bindings are not chained yet). On
+  Android that view is full-screen only: split-screen and freeform windows
+  need the surface binding, which takes a view of the game's own over Godot's
+  (Java), and the runtime's in-process path, whose display processor the
+  game's manifest must then be able to see.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display.)
