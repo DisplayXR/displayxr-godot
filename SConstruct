@@ -24,6 +24,10 @@ if env["platform"] not in ("windows", "linux", "android", "macos"):
     print("DisplayXR Godot plugin: platform '{}' is not supported.".format(env["platform"]))
     Exit(1)
 
+# The plugin version (VERSION; a release tag is v<version>).
+with open(File("VERSION").abspath, encoding="utf-8") as version_file:
+    plugin_version = version_file.read().strip()
+
 env.Append(CPPPATH=["src/", "src/thirdparty/"])
 env.Append(CPPDEFINES=["XR_NO_PROTOTYPES"])
 if env["platform"] == "windows":
@@ -39,7 +43,12 @@ else:
     # The class reference shown in Godot's help (doc_classes/*.xml).
     sources.append(env.GodotCPPDocData("src/gen/doc_data.gen.cpp", source=Glob("doc_classes/*.xml")))
 
-library = env.SharedLibrary(
+# Only the plugin's own sources see the version, so a new version does not
+# rebuild godot-cpp.
+plugin_env = env.Clone()
+plugin_env.Append(CPPDEFINES=[("DXR_PLUGIN_VERSION", '\\"{}\\"'.format(plugin_version))])
+
+library = plugin_env.SharedLibrary(
     "project/addons/displayxr/bin/libdisplayxr{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
     source=sources,
 )

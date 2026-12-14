@@ -79,6 +79,7 @@ DisplayXRInterface::~DisplayXRInterface() {
 void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_singleton"), &DisplayXRInterface::get_singleton_ref);
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("is_runtime_available"), &DisplayXRInterface::is_runtime_available);
+	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_plugin_version"), &DisplayXRInterface::get_plugin_version);
 	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
 	ClassDB::bind_method(D_METHOD("call_when_running", "callable"), &DisplayXRInterface::call_when_running);
 	ClassDB::bind_method(D_METHOD("is_display_3d"), &DisplayXRInterface::is_display_3d);
@@ -274,7 +275,7 @@ bool DisplayXRInterface::_initialize() {
 	}
 
 	update_render_target(true);
-	dxr::log_info("started.");
+	dxr::log_info("started (plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
 }
 
@@ -302,7 +303,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 		apply_queued_requests();
 		call_deferred("emit_signal", "session_started");
 	}
-	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ").");
+	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ", plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
 }
 
@@ -1040,6 +1041,10 @@ void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		ext->set_rig(rig);
 	}
+}
+
+String DisplayXRInterface::get_plugin_version() {
+	return String(DXR_PLUGIN_VERSION);
 }
 
 bool DisplayXRInterface::is_runtime_available() {

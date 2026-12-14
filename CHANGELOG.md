@@ -89,3 +89,7 @@ First version.
   that is not a `DisplayXRWindowUI`, `Control`s on the root canvas): a
   project check rule for the main scene, and a log warning listing the
   visible ones at the first stereo frame.
+- Version 0.1.0 (`VERSION`, `DisplayXRInterface.get_plugin_version()`, in the
+  start-up log line). CI runs on every pull request; a `v*` tag builds every
+  platform and drafts a GitHub Release with the addon zip, and the
+  `/release` skill signs the Windows libraries and publishes it.

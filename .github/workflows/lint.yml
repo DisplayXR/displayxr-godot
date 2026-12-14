@@ -1,10 +1,13 @@
 name: lint
 
-# Every pull request (stacked ones too) and pushes to main.
+# Every pull request (stacked ones too), pushes to main, and v* tags: a tag
+# also packages the addon into a draft GitHub Release (the release job).
 on:
   pull_request: {}
   push:
     branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
 
 concurrency:
   group: lint-${{ github.event.pull_request.number || github.ref }}
@@ -123,3 +126,66 @@ jobs:
           path: |
             project/addons/displayxr/displayxr.gdextension
             ${{ matrix.files }}
+
+  release:
+    name: release (draft)
+    needs: [checks, abi-guard, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The tag matches VERSION
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error file=VERSION::Tag $GITHUB_REF_NAME does not match VERSION ($VERSION)."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Download the libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: displayxr-godot-addon-*
+          merge-multiple: true
+          path: built
+
+      - name: Assemble the addon
+        run: |
+          set -euo pipefail
+          mkdir -p stage/addons
+          cp -r project/addons/displayxr stage/addons/
+          mkdir -p stage/addons/displayxr/bin
+          cp -r built/bin/. stage/addons/displayxr/bin/
+          cp LICENSE NOTICE stage/addons/displayxr/
+          # Every library displayxr.gdextension names must be in the zip.
+          missing=0
+          for f in $(grep -o 'res://addons/displayxr/bin/[^"]*' project/addons/displayxr/displayxr.gdextension); do
+            if [ ! -e "stage/addons/displayxr/${f#res://addons/displayxr/}" ]; then
+              echo "::error::${f} is not built."
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ]
+          (cd stage && zip -qr "../displayxr-godot-$VERSION.zip" addons)
+          unzip -l "displayxr-godot-$VERSION.zip"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {p = 1; next} p && /^## /{exit} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "DisplayXR Godot plugin $VERSION" > notes.md
+          cat notes.md
+
+      - name: Draft the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A draft: the release skill signs the Windows libraries, uploads the
+          # signed zip over this one and publishes it.
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "DisplayXR Godot plugin $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            "displayxr-godot-$VERSION.zip"

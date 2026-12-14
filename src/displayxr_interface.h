@@ -101,6 +101,8 @@ public:
 
 	// Script API.
 	static bool is_runtime_available();
+	// The plugin's version (VERSION in the repository), e.g. "0.1.0".
+	static String get_plugin_version();
 	bool is_session_running() const;
 	// Calls p_callable now if the session runs, else once it starts.
 	void call_when_running(const Callable &p_callable);

@@ -103,8 +103,12 @@ the API dump of Godot 4.8 (`godot --dump-extension-api`).
 
 ## Adding the plugin to a project
 
-1. Copy `project/addons/displayxr/` (with the built DLLs in `bin/`) into your
-   project's `addons/` folder.
+1. Download `displayxr-godot-<version>.zip` from the repository's
+   [Releases](https://github.com/DisplayXR/displayxr-godot/releases) and
+   unzip it into your project's folder, so the plugin lands in
+   `addons/displayxr/` (the Windows libraries are signed). Or build it (see
+   [Building](#building)) and copy `project/addons/displayxr/`, with the
+   libraries in `bin/`, into your project's `addons/` folder.
 2. In **Project Settings**:
    - *XR > Shaders > Enabled*: on (Godot compiles its multiview shaders only
      with this on).
@@ -359,6 +363,7 @@ func _ready() -> void:
 | Method | Returns |
 |---|---|
 | `DisplayXRInterface.is_runtime_available()` | Static: `true` if a DisplayXR runtime is installed and active. |
+| `DisplayXRInterface.get_plugin_version()` | Static: the plugin's version, e.g. `"0.1.0"` (also in the log line when DisplayXR starts). |
 | `is_session_running()` | `true` while the OpenXR session runs. |
 | `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |

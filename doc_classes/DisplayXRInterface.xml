@@ -107,6 +107,12 @@
 				Returns the left and right tracked eye positions in metres from the display centre (+X right, +Y up, +Z toward the viewer), whatever the rig. Empty until the first views are located.
 			</description>
 		</method>
+		<method name="get_plugin_version" qualifiers="static">
+			<return type="String" />
+			<description>
+				Returns the plugin's version, for example [code]"0.1.0"[/code]. The log line written when DisplayXR starts shows it too.
+			</description>
+		</method>
 		<method name="get_singleton" qualifiers="static">
 			<return type="DisplayXRInterface" />
 			<description>
