@@ -6,6 +6,7 @@
 
 #include "displayxr_rig.h"
 
+#include "displayxr_input.h"
 #include "displayxr_interface.h"
 #include "displayxr_openxr.h"
 #include "dxr_settings.h"
@@ -13,6 +14,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/xr_origin3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
 #include <cmath>
@@ -33,6 +35,18 @@ bool is_editor() {
 
 float clamp_factor(float p_value) {
 	return p_value < 0.0f ? 0.0f : p_value;
+}
+
+// The rig node (as rendered) relative to its XROrigin3D: where the rig frame
+// sits for XR nodes under that origin. Its global transform without one.
+Transform3D rig_in_origin(const Camera3D *p_rig) {
+	const Transform3D camera = p_rig->get_camera_transform();
+	for (Node *node = p_rig->get_parent(); node; node = node->get_parent()) {
+		if (XROrigin3D *origin = Object::cast_to<XROrigin3D>(node)) {
+			return origin->get_global_transform().affine_inverse() * camera;
+		}
+	}
+	return camera;
 }
 
 } // namespace
@@ -220,6 +234,10 @@ void DisplayXRRig::push_rig(DisplayXRInterface *p_xr) const {
 	params.parallax_factor = parallax_factor;
 	fill_rig(params);
 	p_xr->set_rig(params);
+	// Hands and controllers come back in the rig frame (DisplayXRInput).
+	if (DisplayXRInput *input = DisplayXRInput::get_singleton()) {
+		input->set_rig_transform(rig_in_origin(this));
+	}
 }
 
 void DisplayXRRig::process_rig() {

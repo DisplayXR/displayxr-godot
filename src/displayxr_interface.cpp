@@ -210,7 +210,10 @@ bool DisplayXRInterface::_initialize() {
 		return false;
 	}
 
-	if (!session.init_instance(runtime, dxr::get_setting("application/config/name", String()))) {
+	// Hands and controllers: their optional extensions.
+	std::vector<const char *> input_extensions;
+	input.add_instance_extensions(runtime.get_proc_addr_func(), input_extensions);
+	if (!session.init_instance(runtime, dxr::get_setting("application/config/name", String()), input_extensions)) {
 		teardown();
 		return false;
 	}
@@ -246,6 +249,8 @@ bool DisplayXRInterface::_initialize() {
 #endif
 
 	add_rig_tracker(StringName("head"));
+	// Hands and controllers: action set, bindings, attach, trackers.
+	input.start(runtime.get_proc_addr_func(), session);
 	window_layers.set_factory([this](uint32_t p_width, uint32_t p_height) {
 		return dxr::make_layer_swapchain(session, dxr::GraphicsApi::D3D12, p_width, p_height);
 	});
@@ -328,6 +333,8 @@ void DisplayXRInterface::teardown() {
 	swapchain.destroy();
 	window_layers.clear();
 	window_layers.set_factory(nullptr);
+	// Hands and controllers: their trackers and action spaces before the session.
+	input.stop();
 	session.shutdown();
 	overlay.destroy();
 	// The runtime DLL stays loaded (see dxr_runtime.h).
@@ -616,6 +623,8 @@ void DisplayXRInterface::_process() {
 			dxr::LocatedFrame located;
 			if (session.is_session_running() && session.wait_frame() && session.locate_views(rig, located)) {
 				frame_views.set(located);
+				// Hands and controllers, at the views' time and with their rig.
+				input.update(session, rig);
 			}
 		}
 	}
@@ -650,6 +659,13 @@ bool DisplayXRInterface::_pre_draw_viewport(const RID &p_render_target) {
 
 RID DisplayXRInterface::_get_color_texture() {
 	return swapchain.get_current_texture();
+}
+
+void DisplayXRInterface::_trigger_haptic_pulse(const String &p_action_name, const StringName &p_tracker_name, double p_frequency, double p_amplitude, double p_duration_sec, double p_delay_sec) {
+	// XRNode3D.trigger_haptic_pulse() lands here while this is the primary
+	// interface (the plugin's own session). One haptic output per hand: the
+	// action name does not matter; OpenXR has no delay.
+	input.trigger_haptic_pulse(p_tracker_name, p_frequency, p_amplitude, p_duration_sec);
 }
 
 void DisplayXRInterface::_post_draw_viewport(const RID &p_render_target, const Rect2 &p_screen_rect) {

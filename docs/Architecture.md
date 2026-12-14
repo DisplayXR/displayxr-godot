@@ -31,6 +31,8 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/displayxr_window_ui.*`, `src/dxr_window_layers.*` | `DisplayXRWindowUI` and the window-space layers its canvas is drawn through. | UI compositing |
 | `src/dxr_mode_switch.*` | The eased 2D/3D switch sequence. | Unity: `DisplayXRModeSwitch` |
 | `src/displayxr_auto_convergence.*`, `src/dxr_auto_convergence_math.*` | `DisplayXRAutoConvergence`. | Unity: `DisplayXRAutoConvergence` |
+| `src/dxr_input.*` | Own session only: hand tracking (`XR_EXT_hand_tracking`, the rig chained on the joint locate) and controllers (the `displayxr_input` action set: `khr/simple_controller`, and the MX Ink stylus with `XR_LOGITECH_mx_ink_stylus_interaction`). | `DisplayXRControllers`, `DisplayXRHandTracking` |
+| `src/displayxr_input.*` | Own session only: publishes them as Godot trackers (`left_hand` / `right_hand`, `/user/hand_tracker/left` / `right`), placed by the rig node's transform under its `XROrigin3D`; haptics. | `DisplayXRInputDevice` (DisplayXRInput module) |
 | `src/displayxr_editor.*` | Editor only: the app manifest written on export, and the rig gizmos. | `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
 | `src/dxr_platform.*` | Windows helpers: the monitor under a desktop point, pointing the runtime at Godot's GPU, the thread model check, the pictures folder. | — |
 | `src/dxr_settings.*` | Project settings helpers. | — |
@@ -174,6 +176,11 @@ is loaded directly, as in the Unreal plugin (its ADR-001).
    - create the child window, then the session bound to it;
    - add a `head` tracker (Godot's `XRCamera3D` only asks the interface for
      views while a tracker of its name exists; it never gets a pose);
+   - hands and controllers (`displayxr/input/*` settings): their optional
+     extensions go into the instance; after the session, the action set,
+     its suggested bindings, the attach, the action spaces, one hand tracker
+     per hand when the system reports a hand tracking source, and the Godot
+     trackers;
    - turn off Godot's vsync (`xrWaitFrame` paces the loop);
    - make the interface primary and create the swapchain.
 3. The rig node makes itself current and turns on XR for its viewport.
@@ -185,8 +192,12 @@ Any failure tears down what was made, and the node renders as a 2D camera.
 Godot runs the renderer on the main thread (Safe thread model), in this order:
 
 ```
-XRServer::_process    _process()            poll events, xrWaitFrame, xrLocateViews
-scene process         XRCamera3D            reads _get_camera_offsets / _get_camera_projections
+XRServer::_process    _process()            poll events, xrWaitFrame, xrLocateViews,
+                                            xrLocateHandJointsEXT (same rig), xrSyncActions,
+                                            action poses; publishes the trackers
+scene process         rig node              pushes its rig values and its transform under
+                                            its XROrigin3D (trackers placed again if it moved)
+                      XRCamera3D            reads _get_camera_offsets / _get_camera_projections
 draw: pre_render      _pre_render()         xrBeginFrame
       viewport        _pre_draw_viewport()  xrAcquire/WaitSwapchainImage; the image is the color target
                       ...Godot renders both views into the 2-layer image and submits...
@@ -326,8 +337,13 @@ provider. A new window size is applied after 3 stable frames.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display.)
-- Hand tracking and controllers on the plugin's own session (on the OpenXR
-  module path Godot's own OpenXR input applies).
+- On the OpenXR module path, Godot's hand joints are located without the rig
+  (Godot offers no hook on `XrHandJointsLocateInfoEXT`), so they are not in the
+  rig frame; controller poses are.
+- Hands and controllers on the own session: the bound profile is polled (every
+  15 frames) rather than read on `XrEventDataInteractionProfileChanged`; with
+  `XR_DXR_view_rig` older than spec 4 the joints stay in LOCAL metres (no
+  display-plane fallback as in the Unreal plugin).
 - Display zones (a 3D region inside a 2D window).
 - The app manifest for Linux exports, and registering the app with the shell
   at install time.

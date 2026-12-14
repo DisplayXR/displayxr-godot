@@ -14,6 +14,7 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 - [Adding the plugin to a project](#adding-the-plugin-to-a-project)
 - [Scene setup](#scene-setup)
 - [Script API](#script-api)
+- [Hands and controllers](#hands-and-controllers)
 - [Project settings](#project-settings)
 - [Stereo shaders](#stereo-shaders)
 - [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell)
@@ -307,6 +308,82 @@ func _ready() -> void:
 | `session_stopped` | The runtime stopped the session. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 
+## Hands and controllers
+
+On the plugin's own session (*XR > OpenXR > Enabled* off) the plugin reads hand
+tracking and controllers from the runtime and publishes them as Godot's XR
+trackers, so the standard nodes work: `XRController3D`, `XRNode3D` and
+`XRHandModifier3D`. Put them under the same `XROrigin3D` as the rig node.
+
+```
+XROrigin3D
+├── DisplayXRCamera
+├── XRController3D        tracker "right_hand", pose "aim"
+└── XRNode3D              tracker "/user/hand_tracker/right"
+    └── (hand mesh with an XRHandModifier3D)
+```
+
+| Tracker | Type | What it has |
+|---|---|---|
+| `left_hand`, `right_hand` | `XRControllerTracker` | The device bound to each hand: a `khr/simple_controller` device, or the Logitech MX Ink stylus when the runtime offers it. `get_tracker_profile()` is the bound interaction profile, `/interaction_profiles/none` while none is. |
+| `/user/hand_tracker/left`, `/user/hand_tracker/right` | `XRHandTracker` | The 26 hand joints (Godot's humanoid bone axes, as on Godot's OpenXR module), their radii and flags. Pose `default` is the palm. Present only when the runtime reports a hand tracking source. |
+
+Controller poses: `default` (the same as `aim`, as in Godot's default action
+map), `aim`, `grip`, and `tip` for the stylus.
+
+Controller inputs, under the names Godot's default action map uses plus the
+stylus's own:
+
+| Input | `khr/simple_controller` | MX Ink stylus |
+|---|---|---|
+| `trigger` (float) | 1 while select is pressed | tip pressure, 0 to 1 |
+| `trigger_click`, `select_button` | select | the tip pressed (the runtime's threshold) |
+| `menu_button` | menu | — |
+| `grip` (float), `grip_click` | — | middle button pressure; `grip_click` from 0.5 |
+| `ax_button`, `by_button` | — | front button, back button |
+| `tip_force`, `middle_force` (float) | — | tip and middle button pressure |
+| `front_click`, `front_double_tap`, `back_click`, `back_double_tap`, `docked` | — | as named |
+
+The stylus inputs and the `tip` pose exist only when the runtime offers
+`XR_LOGITECH_mx_ink_stylus_interaction`.
+
+`XRController3D.trigger_haptic_pulse(action_name, frequency, amplitude,
+duration_sec, delay_sec)` drives the device's haptic output. The action name is
+not used (one output per hand), frequency 0 lets the runtime choose, amplitude
+0 stops the pulse, and the delay is not supported.
+
+**Where they land.** The runtime returns hands and controllers in the rig
+frame: the current rig node's space, scaled like the views (by a camera rig's
+convergence distance, a display rig's virtual display height). Each frame the
+plugin publishes every pose as *(the rig node's transform relative to its
+`XROrigin3D`) × (the rig-frame pose)*, with `XROrigin3D.world_scale` and the XR
+server's reference frame taken out first, since `XRPose` applies them again. A
+node under the rig's `XROrigin3D` therefore lands on the real hand or device in
+front of the display wherever the rig moves, and `world_scale` does not change
+it. The hand joints need `XR_DXR_view_rig` spec 4 for this (spec 5 under a
+`DisplayXRCamera`); with an older runtime they are metres from the display, and
+the log says so.
+
+**Settings.** `displayxr/input/hand_tracking` and `displayxr/input/controllers`
+(both on, as in the Unity plugin) are read when DisplayXR starts. Off, the
+plugin does not enable the extension, create the action set or add the
+trackers.
+
+**On Godot's OpenXR module** the plugin adds no input: Godot's own action map
+and hand tracking run, with the same tracker names.
+
+- Controllers: Godot's default action map has no `khr/simple_controller` or MX
+  Ink profile. Add them in the OpenXR action map editor (Godot 4.8 lists the
+  Logitech MX Ink stylus). The runtime returns the poses in the frame of the rig
+  the plugin chains on Godot's view locate, relative to the reference space's
+  origin, so they land right when the rig node sits at its `XROrigin3D`'s
+  origin: move the `XROrigin3D`, not the rig node.
+- Hands: turn on *XR > OpenXR > Extensions > Hand Tracking*. Godot locates the
+  joints without the rig, so they come back in metres in Godot's reference
+  space, not in the rig frame. They line up with the scene only for a
+  `DisplayXRDisplay` at the origin with the physical display height
+  (`virtual_display_height` 0) and `perspective_factor` 1.
+
 ## Stereo shaders
 
 `res://addons/displayxr/shaders/displayxr_stereo.gdshaderinc` gives spatial
@@ -369,6 +446,8 @@ The values come from *Project Settings > DisplayXR > App Manifest*:
 | `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while DisplayXR runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
+| `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
+| `displayxr/input/controllers` | on | Controllers and the stylus on the plugin's own session. |
 
 The app manifest settings are under [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell).
 
@@ -431,10 +510,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   the plugin does not start 3D and the game runs in 2D. Choose Godot's GPU
   with `--gpu-index`, or set `DXR_D3D_FORCE_GPU` (`scanout`, `igpu`, `dgpu` or
   an adapter index) yourself.
-- Hand tracking and controllers: on the OpenXR module path, Godot's own OpenXR
-  input (the action map, and hand tracking where the runtime offers it) works
-  as with any runtime; the plugin adds nothing to it. The plugin's own session
-  does not expose them yet.
+- Hand tracking and controllers: on the OpenXR module path Godot's own OpenXR
+  input runs and its hand joints are not in the rig frame (see
+  [Hands and controllers](#hands-and-controllers)).
 
 ## Related repositories
 

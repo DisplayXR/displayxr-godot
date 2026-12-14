@@ -71,6 +71,7 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 			GDREGISTER_INTERNAL_CLASS(DisplayXRPickInput);
 			GDREGISTER_CLASS(DisplayXRWindowUI);
 			DisplayXRInterface::register_project_settings();
+			DisplayXRInput::register_project_settings();
 			displayxr_interface = Ref<DisplayXRInterface>(memnew(DisplayXRInterface));
 			break;
 #ifdef DEBUG_ENABLED

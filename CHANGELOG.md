@@ -49,3 +49,8 @@ First version.
   event. Godot's separate render thread mode (also `--render-thread`) is
   refused. The window is moved again when the display's position arrives
   late, and found on the right monitor on mixed-DPI desktops.
+- Hands and controllers on the plugin's own session: `XR_EXT_hand_tracking`
+  joints in the rig frame, `khr/simple_controller` and the Logitech MX Ink
+  stylus, published as Godot's `left_hand` / `right_hand` and
+  `/user/hand_tracker/left` / `right` trackers, with haptics. Project settings
+  `displayxr/input/hand_tracking` and `displayxr/input/controllers`.

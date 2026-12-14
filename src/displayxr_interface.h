@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "displayxr_input.h"
 #include "dxr_mode_switch.h"
 #include "dxr_overlay_win32.h"
 #include "dxr_runtime.h"
@@ -92,6 +93,8 @@ public:
 	void _post_draw_viewport(const RID &p_render_target, const Rect2 &p_screen_rect) override;
 	void _end_frame() override;
 	RID _get_color_texture() override;
+	// Hands and controllers on the plugin's own session (DisplayXRInput).
+	void _trigger_haptic_pulse(const String &p_action_name, const StringName &p_tracker_name, double p_frequency, double p_amplitude, double p_duration_sec, double p_delay_sec) override;
 
 	// Script API.
 	static bool is_runtime_available();
@@ -181,6 +184,7 @@ private:
 	dxr::OverlayWindow overlay;
 	dxr::SwapchainD3D12 swapchain;
 	dxr::WindowLayers window_layers;
+	DisplayXRInput input; // hands and controllers (own session only)
 	std::vector<DisplayXRWindowUI *> window_uis;
 	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame
 	std::vector<const XrCompositionLayerBaseHeader *> frame_layers; // reused each frame

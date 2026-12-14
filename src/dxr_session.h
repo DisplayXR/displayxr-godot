@@ -149,8 +149,11 @@ class Session {
 public:
 	~Session() { shutdown(); }
 
-	// Instance, system and display info. No graphics yet.
-	bool init_instance(const Runtime &p_runtime, const godot::String &p_app_name);
+	// Instance, system and display info. No graphics yet. p_optional: more
+	// extensions to enable, each only if the runtime offers it (hands and
+	// controllers, dxr_input.h).
+	bool init_instance(const Runtime &p_runtime, const godot::String &p_app_name,
+			const std::vector<const char *> &p_optional = std::vector<const char *>());
 
 	// Uses an instance and a session someone else made (Godot's OpenXR
 	// module). The session is then only read from: no xrBeginSession, no

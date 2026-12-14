@@ -186,7 +186,7 @@ bool Session::attach_session(XrSession p_session) {
 	return true;
 }
 
-bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) {
+bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name, const std::vector<const char *> &p_optional) {
 	shutdown();
 	gipa = p_runtime.get_proc_addr_func();
 	if (!gipa) {
@@ -243,6 +243,11 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) 
 	atlas_capture_enabled = version_of(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) != 0;
 	if (atlas_capture_enabled) {
 		enabled.push_back(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME);
+	}
+	for (const char *name : p_optional) {
+		if (version_of(name) != 0) {
+			enabled.push_back(name);
+		}
 	}
 
 	XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
