@@ -18,6 +18,10 @@
 
 namespace dxr {
 
+// Used until the runtime knows the display: a 15.6" 16:9 panel seen from 60 cm.
+constexpr float DEFAULT_DISPLAY_HEIGHT_M = 0.194f;
+constexpr float DEFAULT_VIEWER_DISTANCE_M = 0.6f;
+
 // What the runtime says about the physical display (XR_DXR_display_info).
 struct DisplayInfo {
 	bool valid = false;
@@ -25,7 +29,7 @@ struct DisplayInfo {
 	float height_m = 0.0f;
 	uint32_t pixel_width = 0;
 	uint32_t pixel_height = 0;
-	XrVector3f nominal_viewer = { 0.0f, 0.0f, 0.6f };
+	XrVector3f nominal_viewer = { 0.0f, 0.0f, DEFAULT_VIEWER_DISTANCE_M };
 	float recommended_scale_x = 0.5f;
 	float recommended_scale_y = 0.5f;
 
@@ -168,6 +172,7 @@ private:
 
 	uint32_t view_rig_version = 0;
 	uint32_t display_info_version = 0;
+	bool warned_no_meters_to_virtual = false;
 	DisplayInfo display_info;
 	bool log_display_info_done = false;
 	std::vector<RenderingMode> modes;

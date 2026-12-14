@@ -30,20 +30,31 @@ plugin is its own `XRInterfaceExtension` and the OpenXR module stays off.
    singleton is published later, so the interface is added from the main-loop
    startup callback (before the main scene is ready).
 2. The rig node's `_ready()` calls `initialize()` on the interface:
-   - check the renderer (RenderingDevice on D3D12);
-   - load the runtime, create the instance (`XR_KHR_D3D12_enable`,
-     `XR_DXR_win32_window_binding`, `XR_DXR_display_info`, `XR_DXR_view_rig`),
-     get the system and the display info;
+   - check the renderer (RenderingDevice on D3D12), and that Godot renders
+     on the main thread (thread model Safe, including a `--render-thread`
+     override and the setting's feature overrides);
    - get Godot's `ID3D12Device` and command queue from the RenderingDevice;
-   - move the game window to the 3D display and make it fullscreen (settings);
+   - on a machine with several GPUs, point the runtime at Godot's adapter
+     (`DXR_D3D_FORCE_GPU=<DXGI adapter index>`, unless already set), before
+     the runtime DLL loads: the runtime reads it with `getenv()` at the
+     graphics requirements call;
+   - load the runtime, create the instance (`XR_KHR_D3D12_enable`,
+     `XR_DXR_win32_window_binding`, `XR_DXR_display_info`, `XR_DXR_view_rig`
+     spec 2 or later), get the system and the display info;
+   - if the runtime's adapter is not Godot's, stop here: the image would
+     cross adapters and present black (as in the Unity plugin);
+   - move the game window to the 3D display and make it fullscreen (settings,
+     see Window);
    - create the child window, then the session bound to it;
    - add a `head` tracker (Godot's `XRCamera3D` only asks the interface for
      views while a tracker of its name exists; it never gets a pose);
-   - turn off Godot's vsync (`xrWaitFrame` paces the loop);
    - make the interface primary and create the swapchain.
-3. The rig node makes itself current and turns on XR for its viewport.
+3. The rig node makes itself current and turns on XR for its viewport (and
+   turns it off again if DisplayXR stops, also in a `SubViewport`).
 
 Any failure tears down what was made, and the node renders as a 2D camera.
+Once the session runs (`READY`, `xrBeginSession`), Godot's vsync is off:
+`xrWaitFrame` paces the loop.
 
 ## Frame
 
@@ -79,10 +90,25 @@ into a `WS_CHILD` window that covers the game window's client area:
 
 The child follows the game window's size every frame.
 
+The game window is moved to the 3D display whenever the display's desktop
+rect is first known or changes, so display info that arrives late (the
+driver identifies the panel after the session starts) still moves it. The
+runtime's rect is in physical pixels, and Godot's screen positions are only
+physical when the process became per-monitor DPI aware, so the monitor is
+found natively in a per-monitor-aware thread scope and handed to Godot by
+screen index; Godot then moves the window and makes it fullscreen. An
+all-zero rect (display_info spec 18 or later) means unknown and moves
+nothing; the origin-only struct is used only from an older runtime, where
+(0, 0) can also mean unknown. A game run from the editor sits in the
+editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
+3D while that tab is on the 3D display.
+
 ## Swapchain
 
 - One swapchain with two array layers (one per eye), or one layer in a 2D
-  mode. Format: `R8G8B8A8_UNORM_SRGB` preferred.
+  mode. Format: `R8G8B8A8_UNORM_SRGB` preferred. A runtime that offers only
+  UNORM formats gets a warning: the sRGB-encoded image would be read as
+  linear.
 - Each image is wrapped with `RenderingDevice::texture_create_from_extension`
   as a `TEXTURE_TYPE_2D_ARRAY` with a UNORM format. Godot's tonemapper already
   writes sRGB-encoded values, the same as Godot's own OpenXR path. The runtime
@@ -104,7 +130,7 @@ Godot's near and far planes.
 
 | Node | Descriptor | Fields |
 |---|---|---|
-| `DisplayXRCamera` | `XrCameraRigDXR` | `ipdFactor`, `parallaxFactor`, `convergenceDiopters` = 1 / convergence distance, `verticalFov`, `metersToVirtual` = 1, or 1 / (convergence × nominal viewer distance) with `scale_depth_with_convergence` |
+| `DisplayXRCamera` | `XrCameraRigDXR` | `ipdFactor`, `parallaxFactor`, `convergenceDiopters` = 1 / convergence distance, `verticalFov`, `metersToVirtual` = 1, or 1 / (convergence × nominal viewer distance) with `scale_depth_with_convergence` (view_rig spec 3; an older runtime ignores the field, so the option is ignored there with a one-time warning) |
 | `DisplayXRDisplay` | `XrDisplayRigDXR` | `virtualDisplayHeight` (0 → the physical height), `ipdFactor`, `parallaxFactor`, `perspectiveFactor` |
 
 The node pushes its values when it starts and again every frame, so the first
@@ -130,15 +156,26 @@ again, and the render target follows.
 
 - At quit, the shutdown callback ends the session while the rendering server
   still runs: wait for the queue, destroy the swapchain, request exit, end and
-  destroy the session, destroy the child window, unload the runtime.
+  destroy the session, destroy the child window.
+- The runtime DLL is never unloaded, also not on a fall back to 2D: its
+  in-process compositor can leave threads and window subclasses behind. A
+  later start reuses it.
 - On session loss the interface tears down at the end of the frame and the
-  game continues in 2D (`session_lost` signal).
+  game continues in 2D (`session_lost` signal). A loss that a frame call
+  returns (`xrWaitFrame` / `xrBeginFrame` / `xrEndFrame`) is reported by the
+  next event poll, so it ends the same way.
+- After `STOPPING` the session is ended and vsync comes back. The runtime
+  normally answers with `READY` (the session begins again) or `EXITING`; a
+  session still stopped after 3 seconds falls back to 2D, so the child window
+  does not stay over a game that renders nothing.
 - `XR_SESSION_STATE_EXITING` from the runtime quits the game.
 
 ## Not done yet
 
 - Vulkan (Godot's default driver) on Windows, then Linux, macOS (Metal) and Android.
-- Editor preview.
+- A 3D preview in the editor's 3D viewport. (A game run from the editor does
+  show 3D in the editor's Game tab, while that tab is on the 3D display.)
 - 2D UI composited into the 3D views (Unreal's UI compositing).
 - Hand tracking, controllers, the DisplayXR shell's app manifest on export.
-- Godot's separate render thread mode.
+- Godot's separate render thread mode (DisplayXR refuses to start and the game
+  runs in 2D).

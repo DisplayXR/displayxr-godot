@@ -32,8 +32,10 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 - **Zero-copy.** Godot renders straight into the runtime's swapchain images on
   its own D3D12 device and queue. The runtime weaves them into the window.
 - **2D/3D switching** from script, with signals for the result.
-- **Falls back to 2D** when there is no runtime, no display, or an unsupported
-  renderer. The rig node then renders as a normal camera.
+- **Falls back to 2D** when there is no runtime, no display, an unsupported
+  renderer or thread model, or the runtime is on another GPU than Godot, and
+  when the session is lost or stays stopped. The rig node then renders as a
+  normal camera.
 
 The plugin loads the DisplayXR runtime directly. It does not use Godot's
 OpenXR module, which must stay off. See [docs/Architecture.md](docs/Architecture.md).
@@ -139,16 +141,16 @@ if xr and xr.is_initialized():
 |---|---|
 | `display_mode_changed(is_3d)` | The display changed mode (or was already in the requested one). |
 | `display_mode_request_denied(requested_3d, reason)` | The runtime refused a request. Reason 7 means the window is hidden; the runtime applies the request when the window is seen again. |
-| `session_stopped` | The runtime stopped the session. |
+| `session_stopped` | The runtime stopped the session. If it does not start it again within 3 s, the game continues in 2D. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 
 ## Project settings
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `displayxr/window/move_to_display` | on | Move the game window to the 3D display at start. |
+| `displayxr/window/move_to_display` | on | Move the game window to the 3D display at start, or once the runtime knows where the display is. |
 | `displayxr/window/fullscreen_on_display` | on | Make it fullscreen there. |
-| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while DisplayXR runs (the runtime paces frames). |
+| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
 
 ## Sample project
 
@@ -188,10 +190,17 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - Windows and Direct3D 12 only. Vulkan, Linux, macOS and Android are not done yet.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - 2D `CanvasLayer` UI is not shown while 3D runs; put UI in the 3D scene.
-- No editor preview; run the project to see 3D.
-- Godot's separate render thread mode is not supported; use the default (Safe).
-- If Godot renders on a different GPU than the runtime asks for, the plugin
-  warns. Choose the GPU with Godot's `--gpu-index`.
+- No 3D preview in the editor's 3D viewport. Run the project to see 3D; a
+  game run from the editor shows 3D in the editor's Game tab while that tab
+  is on the 3D display (the window is not moved there).
+- Godot's separate render thread mode is not supported: with it (the project
+  setting or `--render-thread separate`) DisplayXR does not start and the game
+  runs in 2D. Use the default (Safe).
+- Godot and the runtime must render on the same GPU. On a machine with
+  several GPUs the plugin asks the runtime for Godot's GPU
+  (`DXR_D3D_FORCE_GPU`, unless it is already set); if the runtime still uses
+  another one, the game runs in 2D. Choose Godot's GPU with `--gpu-index` or
+  in Windows' graphics settings.
 - Hand tracking and controllers are not exposed yet.
 
 ## Related repositories

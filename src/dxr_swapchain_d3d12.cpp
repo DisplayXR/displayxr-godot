@@ -22,6 +22,7 @@ constexpr int64_t FMT_B8G8R8A8_UNORM_SRGB = 91;
 struct FormatChoice {
 	int64_t dxgi;
 	RenderingDevice::DataFormat rd;
+	bool srgb;
 };
 
 // sRGB first. Godot writes sRGB-encoded values, so the image is viewed as
@@ -29,10 +30,10 @@ struct FormatChoice {
 // reads it through an sRGB view. The runtime creates its swapchain resources
 // TYPELESS (displayxr-runtime #1503), which is what allows the two views.
 const FormatChoice FORMAT_PREFERENCE[] = {
-	{ FMT_R8G8B8A8_UNORM_SRGB, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
-	{ FMT_B8G8R8A8_UNORM_SRGB, RenderingDevice::DATA_FORMAT_B8G8R8A8_UNORM },
-	{ FMT_R8G8B8A8_UNORM, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
-	{ FMT_B8G8R8A8_UNORM, RenderingDevice::DATA_FORMAT_B8G8R8A8_UNORM },
+	{ FMT_R8G8B8A8_UNORM_SRGB, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM, true },
+	{ FMT_B8G8R8A8_UNORM_SRGB, RenderingDevice::DATA_FORMAT_B8G8R8A8_UNORM, true },
+	{ FMT_R8G8B8A8_UNORM, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM, false },
+	{ FMT_B8G8R8A8_UNORM, RenderingDevice::DATA_FORMAT_B8G8R8A8_UNORM, false },
 };
 
 } // namespace
@@ -79,6 +80,16 @@ bool SwapchainD3D12::create(Session &p_session, RenderingDevice *p_rd, uint32_t 
 	if (!choice) {
 		log_error("the runtime offers no 8-bit RGBA swapchain format");
 		return false;
+	}
+	if (!choice->srgb) {
+		// Godot's sRGB-encoded bytes are then read as linear, so the colours
+		// are off (too bright, washed out). Said once; the swapchain is remade
+		// on every resize.
+		static bool warned = false;
+		if (!warned) {
+			warned = true;
+			log_warn("the runtime offers only UNORM swapchain formats, no sRGB one: Godot's sRGB-encoded image is read as linear, so colours will look washed out.");
+		}
 	}
 
 	XrSwapchainCreateInfo info = { XR_TYPE_SWAPCHAIN_CREATE_INFO };

@@ -16,6 +16,10 @@ namespace dxr {
 
 namespace {
 
+// XR_DXR_view_rig: the rig descriptors as used here need spec 2;
+// XrCameraRigDXR::metersToVirtual came with spec 3 (an older runtime ignores it).
+constexpr uint32_t VIEW_RIG_MIN_SPEC = 2;
+constexpr uint32_t VIEW_RIG_METERS_TO_VIRTUAL_SPEC = 3;
 // XR_DXR_display_info: XrDisplayDesktopInfoDXR (the full panel rect) came with
 // spec 18. From then on an all-zero rect means "unknown".
 constexpr uint32_t DISPLAY_INFO_DESKTOP_RECT_SPEC = 18;
@@ -163,6 +167,11 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) 
 		enabled.push_back(name);
 	}
 	view_rig_version = version_of(XR_DXR_VIEW_RIG_EXTENSION_NAME);
+	if (view_rig_version < VIEW_RIG_MIN_SPEC) {
+		log_error(XR_DXR_VIEW_RIG_EXTENSION_NAME, " spec ", (int64_t)view_rig_version, " is too old (spec ",
+				(int64_t)VIEW_RIG_MIN_SPEC, " or later needed). Update DisplayXR.");
+		return false;
+	}
 	display_info_version = version_of(XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
 
 	XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
@@ -624,9 +633,18 @@ bool Session::locate_views(const RigParams &p_rig, LocatedView r_views[2], bool 
 		camera_rig.convergenceDiopters = p_rig.convergence_diopters;
 		camera_rig.verticalFov = p_rig.vertical_fov;
 		// XR_DXR_view_rig spec 3: keep the rig's gain at 1 at any convergence.
+		// An older runtime ignores metersToVirtual and keeps the physical eye
+		// spacing, so the option does nothing there; say so once.
 		float m2v = 1.0f;
 		const float nominal_z = display_info.nominal_viewer.z;
-		if (p_rig.scale_depth_with_convergence && p_rig.convergence_diopters > 1.0e-4f && nominal_z > 0.0f) {
+		if (p_rig.scale_depth_with_convergence && view_rig_version < VIEW_RIG_METERS_TO_VIRTUAL_SPEC) {
+			if (!warned_no_meters_to_virtual) {
+				warned_no_meters_to_virtual = true;
+				log_warn("scale_depth_with_convergence needs ", XR_DXR_VIEW_RIG_EXTENSION_NAME, " spec ",
+						(int64_t)VIEW_RIG_METERS_TO_VIRTUAL_SPEC, " or later; the runtime has spec ", (int64_t)view_rig_version,
+						", so it is ignored. Update DisplayXR.");
+			}
+		} else if (p_rig.scale_depth_with_convergence && p_rig.convergence_diopters > 1.0e-4f && nominal_z > 0.0f) {
 			m2v = 1.0f / (p_rig.convergence_diopters * nominal_z);
 		}
 		camera_rig.metersToVirtual = m2v;
@@ -635,7 +653,7 @@ bool Session::locate_views(const RigParams &p_rig, LocatedView r_views[2], bool 
 		display_rig.pose = identity;
 		display_rig.virtualDisplayHeight = p_rig.virtual_display_height > 0.0f
 				? p_rig.virtual_display_height
-				: (display_info.height_m > 0.0f ? display_info.height_m : 0.194f);
+				: (display_info.height_m > 0.0f ? display_info.height_m : DEFAULT_DISPLAY_HEIGHT_M);
 		display_rig.ipdFactor = p_rig.ipd_factor;
 		display_rig.parallaxFactor = p_rig.parallax_factor;
 		display_rig.perspectiveFactor = p_rig.perspective_factor;

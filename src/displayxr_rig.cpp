@@ -168,8 +168,8 @@ void DisplayXRDisplay::fill_rig(dxr::RigParams &r_rig) const {
 
 float DisplayXRDisplay::get_fallback_fov() const {
 	// As seen from the nominal viewer: the display fills the view vertically.
-	float height = 0.194f;
-	float distance = 0.6f;
+	float height = dxr::DEFAULT_DISPLAY_HEIGHT_M;
+	float distance = dxr::DEFAULT_VIEWER_DISTANCE_M;
 	if (DisplayXRInterface *xr = DisplayXRInterface::get_singleton()) {
 		Dictionary info = xr->get_display_info();
 		if ((bool)info.get("valid", false)) {
