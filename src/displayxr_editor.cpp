@@ -54,9 +54,9 @@ const char *SETTING_ICON_3D = "displayxr/app_manifest/icon_3d";
 const char *SETTING_ICON_3D_LAYOUT = "displayxr/app_manifest/icon_3d_layout";
 
 // Spec limits.
-constexpr int64_t NAME_MAX = 64;
-constexpr int64_t ID_MAX = 32;
-constexpr int64_t DESCRIPTION_MAX = 256;
+constexpr int64_t MANIFEST_NAME_MAX = 64;
+constexpr int64_t MANIFEST_ID_MAX = 32;
+constexpr int64_t MANIFEST_DESCRIPTION_MAX = 256;
 // Recommended icon size; an SVG is drawn with its shorter side this long.
 constexpr int ICON_SIZE = 512;
 
@@ -73,7 +73,7 @@ String clip(const String &p_text, int64_t p_max) {
 String make_app_id(const String &p_from) {
 	const String lower = p_from.to_lower();
 	String id;
-	for (int64_t i = 0; i < lower.length() && id.length() < ID_MAX; i++) {
+	for (int64_t i = 0; i < lower.length() && id.length() < MANIFEST_ID_MAX; i++) {
 		const char32_t c = lower[i];
 		if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
 			id += String::chr(c);
@@ -136,7 +136,7 @@ ManifestFields read_manifest_fields(const String &p_exe) {
 	ManifestFields fields;
 	const String project_name = String(dxr::get_setting("application/config/name", String())).strip_edges();
 	const String name = setting_string(SETTING_NAME);
-	fields.name = clip(name.is_empty() ? (project_name.is_empty() ? p_exe : project_name) : name, NAME_MAX);
+	fields.name = clip(name.is_empty() ? (project_name.is_empty() ? p_exe : project_name) : name, MANIFEST_NAME_MAX);
 	fields.id = setting_string(SETTING_ID);
 	if (!fields.id.is_empty() && !DisplayXRExportPlugin::is_valid_app_id(fields.id)) {
 		dxr::log_warn("app manifest: id '", fields.id, "' is not lowercase letters, digits and '-' (at most 32); using one made from the project name.");
@@ -151,7 +151,7 @@ ManifestFields read_manifest_fields(const String &p_exe) {
 	if (fields.description.is_empty()) {
 		fields.description = String(dxr::get_setting("application/config/description", String())).strip_edges();
 	}
-	fields.description = clip(fields.description, DESCRIPTION_MAX);
+	fields.description = clip(fields.description, MANIFEST_DESCRIPTION_MAX);
 
 	String icon = setting_string(SETTING_ICON);
 	if (icon.is_empty()) {
@@ -346,7 +346,7 @@ void DisplayXRExportPlugin::register_project_settings() {
 }
 
 bool DisplayXRExportPlugin::is_valid_app_id(const String &p_id) {
-	if (p_id.is_empty() || p_id.length() > ID_MAX) {
+	if (p_id.is_empty() || p_id.length() > MANIFEST_ID_MAX) {
 		return false;
 	}
 	for (int64_t i = 0; i < p_id.length(); i++) {
