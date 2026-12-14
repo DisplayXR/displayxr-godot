@@ -94,6 +94,18 @@ bool OverlayWindow::create_in_game_window() {
 	return create((__bridge void *)game);
 }
 
+void OverlayWindow::show() {
+	if (window) {
+		[(__bridge NSView *)(void *)window setHidden:NO];
+	}
+}
+
+void OverlayWindow::hide() {
+	if (window) {
+		[(__bridge NSView *)(void *)window setHidden:YES];
+	}
+}
+
 void OverlayWindow::destroy() {
 	if (window) {
 		@autoreleasepool {
