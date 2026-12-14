@@ -100,19 +100,20 @@ func check_once() -> void:
 
 
 func add_pick_target() -> void:
-	# A body 2 m in front of the rig, at the centre of the window. Godot turns
-	# its own object picking off in stereo; the rig's picking takes over.
+	# A body 0.6 m in front of the rig (before the sample's objects), at the
+	# centre of the window. Godot turns its own object picking off in stereo;
+	# the rig's picking takes over.
 	var rig: DisplayXRRig = get_viewport().get_camera_3d()
 	# Input events are in window pixels while XR renders the window.
 	pick_point = Vector2(get_window().size) * 0.5
-	var point := rig.project_stereo_position(pick_point, 2.0)
+	var point := rig.project_stereo_position(pick_point, 0.6)
 	var back := rig.unproject_stereo_position(point)
 	if back.distance_to(pick_point) > 0.5:
 		failures.append("stereo project / unproject: %s came back as %s" % [pick_point, back])
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(0.3, 0.3, 0.3)
+	box.size = Vector3(0.1, 0.1, 0.1)
 	shape.shape = box
 	body.add_child(shape)
 	body.input_event.connect(func(_camera: Node, event: InputEvent, _position: Vector3, _normal: Vector3, _shape: int) -> void:

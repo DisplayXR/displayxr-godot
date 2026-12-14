@@ -12,6 +12,8 @@ extends Node3D
 ##   F1         print the display info and the viewer position
 ##   F2         capture the runtime's atlas to a PNG
 ##   Esc        quit
+##   Mouse      hover highlights an object, a click prints its name (stereo
+##              object picking: the ray goes through the views the display shows)
 
 @onready var camera_rig: DisplayXRCamera = $XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRDisplay = $XROrigin3D/DisplayXRDisplay
@@ -31,6 +33,24 @@ func _ready() -> void:
 		print("DisplayXR sample: 3D is running")
 	else:
 		print("DisplayXR sample: DisplayXR did not start, rendering in 2D")
+	for path in ["Spinner", "NearBox", "NearSphere", "FarBox"]:
+		make_pickable(get_node(path))
+
+
+func make_pickable(mesh: MeshInstance3D) -> void:
+	# A collision body for the mouse: the rig's stereo picking sends it
+	# mouse_entered / mouse_exited and input_event, as Godot's own picking does.
+	mesh.create_convex_collision()
+	var body: StaticBody3D = mesh.get_child(mesh.get_child_count() - 1)
+	var highlight := StandardMaterial3D.new()
+	highlight.albedo_color = Color(1, 1, 1, 0.35)
+	highlight.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	highlight.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	body.mouse_entered.connect(func() -> void: mesh.material_overlay = highlight)
+	body.mouse_exited.connect(func() -> void: mesh.material_overlay = null)
+	body.input_event.connect(func(_camera: Node, event: InputEvent, _position: Vector3, _normal: Vector3, _shape: int) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			print("DisplayXR sample: clicked ", mesh.name))
 
 
 func _process(delta: float) -> void:
