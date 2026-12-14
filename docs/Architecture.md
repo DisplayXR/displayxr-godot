@@ -38,7 +38,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/dxr_settings.*` | Project settings helpers. | — |
 | `src/dxr_cursor_depth.*`, `src/dxr_display_zone.*` | The depth cursor's chain and footprint math (`XR_DXR_cursor_depth`), the display zone (`XR_DXR_display_zones`): engine-neutral. | Unity `displayxr_cursor_depth_math.h`, `ps_cursor_chain` |
 | `src/displayxr_features.*`, `src/displayxr_interface_features.cpp` | Both on one session path (a `dxr::LocateHook` on `locate_views`): the zone's pixel rect, the pointer, the physics footprint rays, the OS cursor; and their script API on the singleton. | Unity `DisplayXRCursorDepth` |
-| `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-runtime. | `Native/openxr` |
+| `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-extensions at the SHA in `.displayxr-extensions-abi`. | `Native/openxr` |
 
 ## On Godot's OpenXR module
 
@@ -224,9 +224,12 @@ is loaded directly, as in the Unreal plugin (its ADR-001).
      trackers;
    - turn off Godot's vsync (`xrWaitFrame` paces the loop);
    - make the interface primary and create the swapchain.
-3. The rig node makes itself current and turns on XR for its viewport.
+3. The rig node makes itself current and turns on XR for its viewport (and
+   turns it off again if DisplayXR stops, also in a `SubViewport`).
 
 Any failure tears down what was made, and the node renders as a 2D camera.
+Once the session runs (`READY`, `xrBeginSession`), Godot's vsync is off:
+`xrWaitFrame` paces the loop.
 
 ### Frame
 
@@ -276,7 +279,9 @@ screen index; Godot then moves the window and makes it fullscreen. An
 all-zero rect (display_info spec 18 or later) means unknown and moves
 nothing; the origin-only struct is used only from an older runtime, where
 (0, 0) can also mean unknown. A rect the runtime did not confirm as a 3D
-panel moves nothing either.
+panel moves nothing either. A game run from the editor sits in the
+editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
+3D while that tab is on the 3D display.
 
 ## Swapchain (own session)
 

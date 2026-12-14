@@ -49,12 +49,15 @@ the same console.
 - The OpenXR wrapper is registered at the CORE level; Godot frees it. At
   session creation an extension cannot reach the DisplayServer singleton yet.
 - The session always runs `PRIMARY_STEREO` and submits exactly two views.
-- Editor-only code (export plugin, gizmos) lives in `displayxr_editor.*` and is
-  registered at the EDITOR level, so it never runs in an exported game.
+- Editor-only code (export plugin, gizmos, menus, project check) lives in
+  `displayxr_editor*.*` and is registered at the EDITOR level, so it never
+  runs in an exported game.
 - Script-facing methods read through `active_session()` / `active_views()` so
   they behave the same on both paths.
 - No per-frame allocations or `ProjectSettings` lookups in `_process`,
   `_get_camera_*` or the wrapper's frame hooks.
-- `src/thirdparty/openxr/XR_DXR_*.h` are copies from displayxr-runtime
-  (`src/external/openxr_includes/openxr/`); refresh them from there.
+- `src/thirdparty/openxr/XR_DXR_*.h` are verbatim copies from
+  DisplayXR/displayxr-extensions (`include/openxr/`) at the SHA in
+  `.displayxr-extensions-abi`; the `abi-guard` CI job checks them. Refresh
+  them from there and bump the SHA together.
 - Commit messages and docs in English.

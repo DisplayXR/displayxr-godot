@@ -59,8 +59,10 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
   configuration warnings on the rig nodes.
 - **Editor tools**: a menu that adds a ready-made rig, node icons, and a
   project check that lists what the project needs and fixes the settings.
-- **Falls back to 2D** when there is no runtime, no display, or an unsupported
-  renderer. The rig node then renders as a normal camera.
+- **Falls back to 2D** when there is no runtime, no display, an unsupported
+  renderer or thread model, or the runtime is on another GPU than Godot, and
+  when the session is lost or stays stopped. The rig node then renders as a
+  normal camera.
 
 The plugin has two paths to the runtime. With *XR > OpenXR > Enabled* on, it
 rides on Godot's own OpenXR module and adds the DisplayXR extensions to its
@@ -380,7 +382,7 @@ func _ready() -> void:
 | `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
-| `session_stopped` | The runtime stopped the session. |
+| `session_stopped` | The runtime stopped the session. If it does not start it again within 3 s, the game continues in 2D. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
 
@@ -604,9 +606,9 @@ the icons of the apps it lists open.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `displayxr/window/move_to_display` | on | Move the game window to the 3D display at start. |
+| `displayxr/window/move_to_display` | on | Move the game window to the 3D display at start, or once the runtime knows where the display is. |
 | `displayxr/window/fullscreen_on_display` | on | Make it fullscreen there. |
-| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while DisplayXR runs (the runtime paces frames). |
+| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
 | `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
@@ -685,15 +687,20 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - One display zone (one XR viewport). The depth cursor has no scene-depth
   source (Unity's Depth): Godot offers no stall-free depth readback to an
   extension; use Measured, Physics or your own hit point.
-- No 3D preview in the editor (the gizmos show the rig); run the project to
-  see 3D.
+- No 3D preview in the editor's 3D viewport (the gizmos show the rig). Run
+  the project to see 3D; a game run from the editor shows 3D in the editor's
+  Game tab while that tab is on the 3D display (the window is not moved
+  there).
 - The manifest is written for Windows exports only.
-- Godot's separate render thread mode is not supported; use the default (Safe).
-- On a machine with several GPUs, the plugin's own session points the
-  runtime at the GPU Godot renders on. If the runtime still picks another one,
-  the plugin does not start 3D and the game runs in 2D. Choose Godot's GPU
-  with `--gpu-index`, or set `DXR_D3D_FORCE_GPU` (`scanout`, `igpu`, `dgpu` or
-  an adapter index) yourself.
+- Godot's separate render thread mode is not supported: with it (the project
+  setting or `--render-thread separate`) DisplayXR does not start and the game
+  runs in 2D. Use the default (Safe).
+- Godot and the runtime must render on the same GPU. On a machine with
+  several GPUs the plugin's own session asks the runtime for Godot's GPU
+  (`DXR_D3D_FORCE_GPU`, unless it is already set); if the runtime still uses
+  another one, the game runs in 2D. Choose Godot's GPU with `--gpu-index` or
+  in Windows' graphics settings, or set `DXR_D3D_FORCE_GPU` (`scanout`,
+  `igpu`, `dgpu` or an adapter index) yourself.
 - Hand tracking and controllers: on the OpenXR module path Godot's own OpenXR
   input runs and its hand joints are not in the rig frame (see
   [Hands and controllers](#hands-and-controllers)).

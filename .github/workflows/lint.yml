@@ -40,35 +40,35 @@ jobs:
 
   abi-guard:
     # The DisplayXR OpenXR extension headers under src/thirdparty/openxr/ are
-    # vendored VERBATIM from DisplayXR/displayxr-runtime at the commit pinned in
-    # .displayxr-runtime-abi. This job fails if a vendored copy no longer
-    # matches the pinned runtime, so drift is a red check, not a mystery.
+    # vendored VERBATIM from DisplayXR/displayxr-extensions at the commit pinned
+    # in .displayxr-extensions-abi. This job fails if a vendored copy no longer
+    # matches the pinned spec, so drift is a red check, not a mystery.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
-      - name: Vendored OpenXR extension headers match the pinned runtime
+      - name: Vendored OpenXR extension headers match the pinned spec
         run: |
           set -uo pipefail
-          PIN=$(grep -vE '^\s*#|^\s*$' .displayxr-runtime-abi | head -n1 | tr -d '[:space:]')
+          PIN=$(grep -vE '^\s*#|^\s*$' .displayxr-extensions-abi | head -n1 | tr -d '[:space:]')
           if [ -z "$PIN" ]; then
-            echo "::error file=.displayxr-runtime-abi::No runtime SHA found (expected a 40-char commit SHA on its own line)."
+            echo "::error file=.displayxr-extensions-abi::No displayxr-extensions SHA found (expected a 40-char commit SHA on its own line)."
             exit 1
           fi
-          echo "Pinned displayxr-runtime ABI ref: $PIN"
-          BASE="https://raw.githubusercontent.com/DisplayXR/displayxr-runtime/$PIN/src/external/openxr_includes/openxr"
+          echo "Pinned displayxr-extensions ref: $PIN"
+          BASE="https://raw.githubusercontent.com/DisplayXR/displayxr-extensions/$PIN/include/openxr"
           VEND="src/thirdparty/openxr"
           HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h XR_DXR_atlas_capture.h XR_DXR_cursor_depth.h XR_DXR_display_zones.h XR_DXR_local_3d_zone.h XR_DXR_weave.h"
           rc=0
           for h in $HEADERS; do
             if ! curl -fsSL "$BASE/$h" -o "/tmp/$h"; then
-              echo "::error::Failed to fetch $h from displayxr-runtime@$PIN: bad SHA in .displayxr-runtime-abi, or the header moved upstream."
+              echo "::error::Failed to fetch $h from displayxr-extensions@$PIN: bad SHA in .displayxr-extensions-abi, or the header moved upstream."
               rc=1; continue
             fi
             if diff --strip-trailing-cr -u "/tmp/$h" "$VEND/$h"; then
-              echo "ok: $h matches displayxr-runtime@$PIN"
+              echo "ok: $h matches displayxr-extensions@$PIN"
             else
-              echo "::error file=$VEND/$h::Vendored header has drifted from displayxr-runtime@$PIN. Re-copy it from the runtime at the pinned SHA, or bump .displayxr-runtime-abi to adopt new protocol."
+              echo "::error file=$VEND/$h::Vendored header has drifted from displayxr-extensions@$PIN. Re-copy it from displayxr-extensions at the pinned SHA, or bump .displayxr-extensions-abi to adopt a newer spec."
               rc=1
             fi
           done
