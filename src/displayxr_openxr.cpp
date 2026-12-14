@@ -169,9 +169,7 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 		return;
 	}
 	// The child window stays until the instance goes, shown while the
-	// session lives: the runtime presents into it, also when this wrapper
-	// cannot follow the session below.
-	overlay.show();
+	// session lives: the runtime presents into it.
 	if (!session.attach_session((XrSession)p_session)) {
 		session.shutdown();
 		return;
@@ -182,6 +180,7 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	get_openxr_api()->register_projection_layer_extension(this);
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
+	overlay.show();
 	start_window_layers();
 	features.attach(&session, &frame_views, feature_extensions);
 }
