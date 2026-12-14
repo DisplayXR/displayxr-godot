@@ -14,7 +14,7 @@ child window, view rig) and fits it into Godot's `XRInterfaceExtension`.
 | `src/dxr_swapchain_d3d12.*` | The runtime's swapchain, its images wrapped as Godot textures. | `DisplayXRCompositor` (swapchain) |
 | `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. | `DisplayXRDevice` |
 | `src/displayxr_rig.*` | `DisplayXRCamera` / `DisplayXRDisplay` nodes. | `UDisplayXRCamera` / `UDisplayXRDisplay` |
-| `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-runtime. | `Native/openxr` |
+| `src/thirdparty/openxr/` | OpenXR 1.1.51 and the `XR_DXR_*` headers, copied from displayxr-extensions at the SHA in `.displayxr-extensions-abi`. | `Native/openxr` |
 
 ## Why not Godot's OpenXR module
 

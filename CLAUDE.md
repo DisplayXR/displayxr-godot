@@ -37,6 +37,8 @@ the same console.
 - Godot 4.8 asks the interface for views through `_get_camera_offsets` /
   `_get_camera_projections`, and only while a `head` tracker exists.
 - The session always runs `PRIMARY_STEREO` and submits exactly two views.
-- `src/thirdparty/openxr/XR_DXR_*.h` are copies from displayxr-runtime
-  (`src/external/openxr_includes/openxr/`); refresh them from there.
+- `src/thirdparty/openxr/XR_DXR_*.h` are verbatim copies from
+  DisplayXR/displayxr-extensions (`include/openxr/`) at the SHA in
+  `.displayxr-extensions-abi`; the `abi-guard` CI job checks them. Refresh
+  them from there and bump the SHA together.
 - Commit messages and docs in English.
