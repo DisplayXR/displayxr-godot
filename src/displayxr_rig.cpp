@@ -13,9 +13,11 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/sub_viewport.hpp>
 #include <godot_cpp/classes/sub_viewport_container.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/xr_origin3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
@@ -199,28 +201,23 @@ bool DisplayXRRig::start() {
 	if (!xr) {
 		return false;
 	}
-	// The viewport renders the views from before the interface starts, so
-	// the first render target already fits it (keep_2d_size applies to the
-	// root viewport only).
+	// Before the interface starts, so the first render target fits the
+	// viewport (keep_2d_size applies to the root viewport only). XR goes on
+	// only once the interface runs: Godot sizes an XR viewport to the running
+	// interface's target, and to nothing while none runs.
 	Viewport *viewport = get_viewport();
-	const bool enable_xr = !viewport->is_using_xr();
-	if (enable_xr) {
-		const SubViewport *sub = Object::cast_to<SubViewport>(viewport);
-		viewport_view_count = sub ? sub->get_view_count() : 1;
-		viewport->set_use_xr(true);
-	}
+	xr->set_rig_in_subviewport(viewport != get_tree()->get_root());
 	if (!xr->is_initialized() && !xr->initialize()) {
-		if (enable_xr) {
-			viewport->set_use_xr(false);
-			restore_view_count(viewport);
-		}
 		return false; // stays a plain camera
-	}
-	if (enable_xr) {
-		enabled_viewport_xr = true;
 	}
 	attach(xr);
 	make_current();
+	if (!viewport->is_using_xr()) {
+		const SubViewport *sub = Object::cast_to<SubViewport>(viewport);
+		viewport_view_count = sub ? sub->get_view_count() : 1;
+		viewport->set_use_xr(true);
+		enabled_viewport_xr = true;
+	}
 	update_container_drawing();
 	// For the next frame's views: the scene processes after the XR server.
 	push_rig(xr);

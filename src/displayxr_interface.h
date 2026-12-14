@@ -134,6 +134,9 @@ public:
 	// the server-side size and setting it again at the viewport's size, with
 	// one view, rebuilds it.
 	static void rebuild_render_target(Viewport *p_viewport);
+	// From a rig before it starts the interface: it renders in a SubViewport,
+	// which the root viewport's 3D scale (keep_2d_size) does not reach.
+	void set_rig_in_subviewport(bool p_in_subviewport) { rig_in_subviewport = p_in_subviewport; }
 	// What the runtime says about the display (zero sizes until it knows).
 	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
 	// This frame's views (relative to the rig node), on either path.
@@ -287,6 +290,7 @@ private:
 	// displayxr/rendering/keep_2d_size: the target keeps the window size and
 	// the 3D scene renders at the view size, render_scale_3d of it.
 	bool keep_2d_size = true;
+	bool rig_in_subviewport = false; // the rig's viewport is not the root
 	float render_scale_3d = 1.0f;
 	bool render_exact_3d = false; // the target is a whole multiple of the view
 	bool scale_3d_set = false;
