@@ -221,6 +221,9 @@ private:
 	// default. A value the game sets meanwhile becomes its own; the game's
 	// values are put back when XR stops.
 	void update_root_3d_scale(bool p_active);
+	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
+	// not draw into stereo views (not DisplayXRWindowUI).
+	void log_plain_ui() const;
 	String default_atlas_prefix() const;
 	// What the script API reads: the plugin's own session and views, or the
 	// ones the OpenXR wrapper follows.
@@ -306,6 +309,7 @@ private:
 	dxr::FrameViews frame_views;
 	bool rendered = false;
 	bool signalled_eye_tracking = false;
+	bool plain_ui_checked = false; // log_plain_ui() ran this session
 
 	// get_display_info(), rebuilt when what it reports changes.
 	mutable Dictionary display_info_cache;

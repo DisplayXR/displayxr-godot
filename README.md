@@ -331,6 +331,7 @@ changes anything by itself.
 | Game window on the 3D display | `displayxr/window/move_to_display` or `fullscreen_on_display` off (a note). |
 | Per-monitor DPI awareness | `displayxr/window/per_monitor_dpi_aware` off. |
 | Rig in the main scene | The main scene has no rig node, a rig node outside an `XROrigin3D`, or only rigs with `auto_start` off. Fix opens the main scene and adds a camera-centric rig; save the scene to keep it. |
+| 2D UI in 3D | The main scene (with its instanced scenes) has a visible `CanvasLayer` that is not a `DisplayXRWindowUI`, or `Control`s on the root canvas: Godot draws no 2D into the stereo views, so they are not shown while 3D runs. |
 | Physics object picking | Off (a note: `CollisionObject3D` mouse events need it). |
 | Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux or Android when the project has an export preset for them. |
 | Linux and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
@@ -712,7 +713,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
-  scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`.
+  scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
+  flags them in the main scene, and the log lists the visible ones at the
+  first stereo frame.
 - The plugin's own session does not come back by itself after a fall back to
   2D: when the runtime stops the session for over 3 s (a screen lock, another
   app taking the display), the game continues in 2D. Call `start()` on the

@@ -8,6 +8,8 @@
 #include "dxr_platform.h"
 #include "dxr_settings.h"
 
+#include <godot_cpp/classes/canvas_layer.hpp>
+#include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
@@ -388,6 +390,7 @@ void DisplayXRInterface::teardown() {
 	failed_views = 0;
 	frame_views.clear();
 	signalled_eye_tracking = false;
+	plain_ui_checked = false;
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	stopped_since_ms = -1;
 	mode_switch.reset();
@@ -754,6 +757,33 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 	}
 }
 
+void DisplayXRInterface::log_plain_ui() const {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	PackedStringArray hidden;
+	const TypedArray<Node> layers = root->find_children("*", "CanvasLayer", true, false);
+	for (int64_t i = 0; i < layers.size(); i++) {
+		CanvasLayer *layer = Object::cast_to<CanvasLayer>(layers[i]);
+		if (layer && layer->get_viewport() == root && layer->is_visible() && !layer->get_custom_viewport() && !Object::cast_to<DisplayXRWindowUI>(layer)) {
+			hidden.push_back(String("CanvasLayer ") + String(root->get_path_to(layer)));
+		}
+	}
+	const TypedArray<Node> controls = root->find_children("*", "Control", true, false);
+	for (int64_t i = 0; i < controls.size(); i++) {
+		Control *control = Object::cast_to<Control>(controls[i]);
+		if (control && control->get_viewport() == root && control->is_visible_in_tree() && !control->get_canvas_layer_node() && !Object::cast_to<CanvasItem>(control->get_parent())) {
+			hidden.push_back(String("Control ") + String(root->get_path_to(control)));
+		}
+	}
+	if (!hidden.is_empty()) {
+		dxr::log_warn("not shown while 3D runs (Godot draws no 2D into stereo views): ", String(", ").join(hidden),
+				". UI over the 3D views goes in a DisplayXRWindowUI.");
+	}
+}
+
 void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
@@ -792,6 +822,12 @@ void DisplayXRInterface::_process() {
 	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
 	update_root_3d_scale(true);
+	// Once per session, at the first stereo frame (the own session draws 2D
+	// in its 2D mode; Godot's OpenXR module always renders both views).
+	if (!plain_ui_checked && (openxr_module || view_count > 1)) {
+		plain_ui_checked = true;
+		log_plain_ui();
+	}
 	// A teardown above (session lost or stopped) is deferred, so this still
 	// runs on a valid interface. The runtime's event and the located views
 	// agree on the tracking state; whichever comes first signals it.

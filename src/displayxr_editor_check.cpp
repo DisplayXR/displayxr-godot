@@ -405,6 +405,123 @@ Finding check_main_scene(const Context &p_context) {
 	return f;
 }
 
+// 2D in the main scene that Godot does not draw into stereo views.
+struct PlainUi {
+	PackedStringArray layers; // CanvasLayers that are not DisplayXRWindowUI
+	PackedStringArray controls; // Controls on the root canvas
+};
+
+void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p_depth, bool p_in_layer, bool p_parent_is_canvas_item, PlainUi &r_ui) {
+	if (p_state.is_null() || p_depth > 16) {
+		return;
+	}
+	ClassDBSingleton *classes = ClassDBSingleton::get_singleton();
+	const int32_t count = p_state->get_node_count();
+	std::vector<String> paths(count);
+	for (int32_t i = 0; i < count; i++) {
+		paths[i] = String(p_state->get_node_path(i));
+	}
+	auto type_at = [&](const String &p_path) -> StringName {
+		for (int32_t k = 0; k < count; k++) {
+			if (paths[k] == p_path) {
+				return p_state->get_node_type(k);
+			}
+		}
+		return StringName();
+	};
+	auto is_a = [&](const StringName &p_type, const char *p_class) {
+		return p_type != StringName() && classes->is_parent_class(p_type, p_class);
+	};
+	for (int32_t i = 0; i < count; i++) {
+		const String local = paths[i].trim_prefix("./");
+		const String path = local == "." ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
+		const String shown = path.is_empty() ? String(p_state->get_node_name(i)) : path;
+		// A CanvasLayer among this node's ancestors in this scene, and the
+		// parent's type (node 0's parent is outside this scene).
+		bool in_layer = p_in_layer;
+		bool parent_is_canvas_item = p_parent_is_canvas_item;
+		if (i > 0) {
+			const String parent = String(p_state->get_node_path(i, true));
+			parent_is_canvas_item = is_a(type_at(parent), "CanvasItem");
+			for (String up = parent; !in_layer && !up.is_empty() && up != "."; up = up.contains("/") ? up.get_base_dir() : String()) {
+				in_layer = is_a(type_at(up), "CanvasLayer");
+			}
+			in_layer = in_layer || is_a(type_at("."), "CanvasLayer");
+		}
+		const StringName type = p_state->get_node_type(i);
+		if (type == StringName()) {
+			const Ref<PackedScene> instance = p_state->get_node_instance(i);
+			if (instance.is_valid()) {
+				find_plain_ui(instance->get_state(), path, p_depth + 1, in_layer, parent_is_canvas_item, r_ui);
+			}
+			continue;
+		}
+		bool visible = true;
+		bool custom_viewport = false;
+		for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
+			const StringName name = p_state->get_node_property_name(i, j);
+			if (name == StringName("visible")) {
+				visible = p_state->get_node_property_value(i, j);
+			} else if (name == StringName("custom_viewport")) {
+				custom_viewport = p_state->get_node_property_value(i, j).get_type() != Variant::NIL;
+			}
+		}
+		if (!visible) {
+			continue;
+		}
+		if (is_a(type, "CanvasLayer")) {
+			if (!in_layer && !custom_viewport && !is_a(type, "DisplayXRWindowUI")) {
+				r_ui.layers.push_back(shown);
+			}
+		} else if (is_a(type, "Control") && !in_layer && !parent_is_canvas_item) {
+			r_ui.controls.push_back(shown);
+		}
+	}
+}
+
+String list_some(const PackedStringArray &p_items) {
+	constexpr int64_t SHOWN = 3;
+	String text;
+	for (int64_t i = 0; i < p_items.size() && i < SHOWN; i++) {
+		text += (i > 0 ? String(", ") : String()) + p_items[i];
+	}
+	if (p_items.size() > SHOWN) {
+		text += String(" and ") + String::num_int64(p_items.size() - SHOWN) + String(" more");
+	}
+	return text;
+}
+
+Finding check_plain_ui(const Context &p_context) {
+	Finding f = make("2D UI in 3D",
+			"Godot draws no 2D into the stereo views, so a plain CanvasLayer, and Controls on the root canvas, are not shown while 3D runs (on the plugin's own session they show in 2D only). UI over the 3D views goes in a DisplayXRWindowUI (or a DisplayXRLocal2D), which the runtime draws on top.");
+	const String main_scene = get_string("application/run/main_scene", String());
+	ResourceLoader *loader = ResourceLoader::get_singleton();
+	if (main_scene.is_empty() || !loader->exists(main_scene)) {
+		not_applicable(f, "No main scene to check.");
+		return f;
+	}
+	const Ref<PackedScene> scene = loader->load(main_scene, "PackedScene");
+	if (scene.is_null()) {
+		not_applicable(f, "No main scene to check.");
+		return f;
+	}
+	PlainUi ui;
+	find_plain_ui(scene->get_state(), String(), 0, false, false, ui);
+	if (ui.layers.is_empty() && ui.controls.is_empty()) {
+		return f;
+	}
+	const String file = scene->get_path().get_file();
+	String detail;
+	if (!ui.layers.is_empty()) {
+		detail += String("CanvasLayer ") + list_some(ui.layers) + String(" in ") + file + String(": change it to a DisplayXRWindowUI to show it in 3D.");
+	}
+	if (!ui.controls.is_empty()) {
+		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls on the root canvas: ") + list_some(ui.controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
+	}
+	fail(f, DisplayXRProjectCheck::STATUS_WARNING, detail);
+	return f;
+}
+
 // ---- Exports ----------------------------------------------------------------
 
 Finding check_libraries(const Context &p_context) {
@@ -574,6 +691,7 @@ std::vector<Finding> DisplayXRProjectCheck::evaluate() {
 		check_window,
 		check_dpi_awareness,
 		check_main_scene,
+		check_plain_ui,
 		check_object_picking,
 		check_libraries,
 		check_other_platforms,
