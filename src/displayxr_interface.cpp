@@ -8,6 +8,7 @@
 #include "dxr_platform.h"
 #include "dxr_settings.h"
 
+#include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
@@ -32,6 +33,9 @@ namespace {
 const char *SETTING_MOVE_TO_DISPLAY = "displayxr/window/move_to_display";
 const char *SETTING_FULLSCREEN = "displayxr/window/fullscreen_on_display";
 const char *SETTING_DISABLE_VSYNC = "displayxr/rendering/disable_vsync";
+const char *SETTING_MODE_SWITCH_SECONDS = "displayxr/rendering/mode_switch_seconds";
+// The Unity plugin's and the DisplayXR test apps' ramp.
+constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
 
 // Render target changes (window resize, 2D/3D switch) take effect once the
 // wanted size has been stable this many frames, so a window drag does not
@@ -55,6 +59,7 @@ DisplayXRInterface *DisplayXRInterface::singleton = nullptr;
 DisplayXRInterface::DisplayXRInterface() :
 		rig_tracker_name("head") {
 	singleton = this;
+	mode_switch.configure((float)dxr::get_setting(SETTING_MODE_SWITCH_SECONDS, DEFAULT_MODE_SWITCH_SECONDS));
 }
 
 DisplayXRInterface::~DisplayXRInterface() {
@@ -73,6 +78,9 @@ void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
 	ClassDB::bind_method(D_METHOD("is_display_3d"), &DisplayXRInterface::is_display_3d);
 	ClassDB::bind_method(D_METHOD("request_display_mode", "mode_3d"), &DisplayXRInterface::request_display_mode);
+	ClassDB::bind_method(D_METHOD("is_mode_switching"), &DisplayXRInterface::is_mode_switching);
+	ClassDB::bind_method(D_METHOD("set_mode_switch_seconds", "seconds"), &DisplayXRInterface::set_mode_switch_seconds);
+	ClassDB::bind_method(D_METHOD("get_mode_switch_seconds"), &DisplayXRInterface::get_mode_switch_seconds);
 	ClassDB::bind_method(D_METHOD("get_display_info"), &DisplayXRInterface::get_display_info);
 	ClassDB::bind_method(D_METHOD("is_eye_tracking"), &DisplayXRInterface::is_eye_tracking);
 	ClassDB::bind_method(D_METHOD("get_eye_tracking_mode"), &DisplayXRInterface::get_eye_tracking_mode);
@@ -80,9 +88,13 @@ void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_eye_positions"), &DisplayXRInterface::get_eye_positions);
 	ClassDB::bind_method(D_METHOD("get_viewer_position"), &DisplayXRInterface::get_viewer_position);
 	ClassDB::bind_method(D_METHOD("get_physical_eye_positions"), &DisplayXRInterface::get_physical_eye_positions);
-	ClassDB::bind_method(D_METHOD("capture_atlas", "path_prefix", "projection_only"), &DisplayXRInterface::capture_atlas, DEFVAL(String()), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("capture_atlas", "path_prefix", "projection_only"), &DisplayXRInterface::capture_atlas, DEFVAL(String()), DEFVAL(true));
+
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mode_switch_seconds", PROPERTY_HINT_RANGE, "0,2,0.01,suffix:s"), "set_mode_switch_seconds", "get_mode_switch_seconds");
 
 	ADD_SIGNAL(MethodInfo("session_started"));
+	ADD_SIGNAL(MethodInfo("atlas_saved", PropertyInfo(Variant::STRING, "path")));
+	ADD_SIGNAL(MethodInfo("atlas_capture_failed", PropertyInfo(Variant::STRING, "message")));
 	ADD_SIGNAL(MethodInfo("session_stopped"));
 	ADD_SIGNAL(MethodInfo("session_lost"));
 	ADD_SIGNAL(MethodInfo("display_mode_changed", PropertyInfo(Variant::BOOL, "is_3d")));
@@ -108,6 +120,7 @@ void DisplayXRInterface::register_project_settings() {
 	dxr::add_setting(SETTING_FULLSCREEN, true);
 	dxr::add_setting(SETTING_DISABLE_VSYNC, true);
 	dxr::add_setting(SETTING_PER_MONITOR_DPI, true);
+	dxr::add_setting(SETTING_MODE_SWITCH_SECONDS, DEFAULT_MODE_SWITCH_SECONDS, PROPERTY_HINT_RANGE, "0,2,0.01,suffix:s");
 }
 
 StringName DisplayXRInterface::_get_name() const {
@@ -344,6 +357,9 @@ void DisplayXRInterface::teardown() {
 	signalled_eye_tracking = false;
 	window_placed = Rect2i();
 	stopped_since_ms = -1;
+	mode_switch.reset();
+	mode_switch_ticks_usec = 0;
+	mode_requested = -1;
 	rig_tracker_name = StringName("head");
 	queued_display_mode = -1;
 	queued_eye_tracking_mode = -1;
@@ -490,6 +506,14 @@ void DisplayXRInterface::emit_session_events(const std::vector<dxr::SessionEvent
 				emit_signal("session_started");
 				break;
 			case dxr::SessionEvent::MODE_CHANGED:
+				if (mode_requested == (e.value != 0 ? 1 : 0)) {
+					mode_requested = -1;
+				}
+				if (e.value != 0 && !mode_switch.is_active() && mode_switch.get_factor() < 1.0f) {
+					// 3D from elsewhere (the runtime, another app) after a smooth
+					// switch to 2D: bring the disparity back.
+					mode_switch.request(true, true);
+				}
 				emit_signal("display_mode_changed", e.value != 0);
 				break;
 			case dxr::SessionEvent::MODE_REQUEST_DENIED:
@@ -535,8 +559,23 @@ void DisplayXRInterface::apply_queued_requests() {
 	if (queued_display_mode >= 0) {
 		const bool want_3d = queued_display_mode == 1;
 		queued_display_mode = -1;
-		if (is_display_3d() != want_3d) {
-			s.request_display_mode(want_3d);
+		request_display_mode(want_3d);
+	}
+}
+
+void DisplayXRInterface::update_mode_switch() {
+	const uint64_t now = Time::get_singleton()->get_ticks_usec();
+	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
+	mode_switch_ticks_usec = now;
+	if (!mode_switch.is_active()) {
+		return;
+	}
+	bool fire = false;
+	mode_switch.update(delta, fire);
+	if (fire && is_session_running()) {
+		const bool to_3d = mode_switch.get_target_3d();
+		if (active_session().request_rendering_mode(to_3d)) {
+			mode_requested = to_3d ? 1 : 0;
 		}
 	}
 }
@@ -551,6 +590,7 @@ void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
 	}
+	update_mode_switch();
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -773,8 +813,10 @@ void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSourc
 
 void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
 	rig = p_rig;
+	// The smooth 2D/3D switch ramps the disparity.
+	rig.ipd_factor *= mode_switch.get_factor();
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
-		ext->set_rig(p_rig);
+		ext->set_rig(rig);
 	}
 }
 
@@ -802,10 +844,24 @@ bool DisplayXRInterface::request_display_mode(bool p_3d) {
 		queued_display_mode = p_3d ? 1 : 0;
 		return true;
 	}
-	if (is_display_3d() == p_3d) {
+	// The mode in effect, or already asked for and not reported yet.
+	const bool current_3d = mode_requested >= 0 ? mode_requested == 1 : is_display_3d();
+	if (!mode_switch.is_active() && current_3d == p_3d) {
 		return true; // nothing to change, so no display_mode_changed
 	}
-	return active_session().request_display_mode(p_3d);
+	dxr::Session &s = active_session();
+	bool sent = true;
+	if (s.has_rendering_mode(p_3d)) {
+		// The lens at once, as the Unity plugin does; the rendering mode when
+		// the disparity allows (update_mode_switch).
+		sent = s.request_hardware_mode(p_3d);
+	}
+	mode_switch.request(p_3d, current_3d);
+	// A switch of no length fires now rather than a frame later.
+	if (mode_switch.get_seconds() <= 0.0f) {
+		update_mode_switch();
+	}
+	return sent;
 }
 
 Dictionary DisplayXRInterface::get_display_info() const {
@@ -900,21 +956,62 @@ Dictionary DisplayXRInterface::capture_atlas(const String &p_path_prefix, bool p
 	if (!initialized) {
 		return result;
 	}
-	// Default: user://displayxr_<time>, as an absolute path the runtime can
-	// open (it runs in this process, but does not know res:// or user://).
-	String prefix = p_path_prefix;
-	if (prefix.is_empty()) {
-		prefix = "user://displayxr_" + Time::get_singleton()->get_datetime_string_from_system().replace(":", "-");
-	}
+	// An absolute path the runtime can open (it runs in this process, but
+	// does not know res:// or user://).
+	String prefix = p_path_prefix.is_empty() ? default_atlas_prefix() : p_path_prefix;
 	prefix = ProjectSettings::get_singleton()->globalize_path(prefix);
 	dxr::AtlasCapture capture;
-	if (!active_session().capture_atlas(prefix.utf8().get_data(), p_projection_only, capture)) {
+	if (prefix.is_empty() || !active_session().capture_atlas(prefix.utf8().get_data(), p_projection_only, capture)) {
+		emit_signal("atlas_capture_failed", "the runtime cannot capture the atlas (no running session, or no XR_DXR_atlas_capture)");
 		return result;
 	}
+	// The runtime writes it at its next frame, adding the layout to the name.
+	const uint32_t tiles = capture.tile_columns * capture.tile_rows;
+	const String path = prefix + "_atlas_" + String::num_int64(tiles) + "_" + String::num_int64(capture.tile_columns) + "x" + String::num_int64(capture.tile_rows) + ".png";
+	result["path"] = path;
 	result["path_prefix"] = prefix;
 	result["atlas_size"] = Vector2i((int)capture.atlas_width, (int)capture.atlas_height);
 	result["view_size"] = Vector2i((int)capture.view_width, (int)capture.view_height);
 	result["tiles"] = Vector2i((int)capture.tile_columns, (int)capture.tile_rows);
-	dxr::log_info("capturing the atlas to ", prefix, "_atlas_*.png at the next frame.");
+	dxr::log_info("capturing the atlas to ", path, " at the next frame.");
+	// As the Unity plugin: at once, before the runtime has written the file.
+	emit_signal("atlas_saved", path);
 	return result;
+}
+
+String DisplayXRInterface::default_atlas_prefix() const {
+	// <Pictures>/DisplayXR/<name>-<N>; user://DisplayXR where there is no
+	// pictures folder (Android).
+	const std::string pictures = dxr::pictures_folder();
+	const String folder = ProjectSettings::get_singleton()->globalize_path(
+			pictures.empty() ? String("user://DisplayXR") : String::utf8(pictures.c_str()).path_join("DisplayXR"));
+	if (!DirAccess::dir_exists_absolute(folder) && DirAccess::make_dir_recursive_absolute(folder) != OK) {
+		dxr::log_warn("could not create ", folder, " for the atlas capture.");
+		return String();
+	}
+	// The name: [A-Za-z0-9._-] only.
+	String stem = String(dxr::get_setting("application/config/name", String()));
+	for (int i = 0; i < stem.length(); i++) {
+		const char32_t c = stem[i];
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) {
+			stem[i] = '_';
+		}
+	}
+	if (stem.is_empty()) {
+		stem = "DisplayXRApp";
+	}
+	// After the highest <stem>-<N>_atlas_* there, so captures accumulate.
+	int64_t highest = 0;
+	const String start = stem + "-";
+	const PackedStringArray files = DirAccess::get_files_at(folder);
+	for (const String &file : files) {
+		const int atlas = file.find("_atlas_");
+		if (file.begins_with(start) && atlas > start.length()) {
+			const String number = file.substr(start.length(), atlas - start.length());
+			if (number.is_valid_int()) {
+				highest = MAX(highest, number.to_int());
+			}
+		}
+	}
+	return folder.path_join(stem + "-" + String::num_int64(highest + 1));
 }

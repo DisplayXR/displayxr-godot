@@ -190,8 +190,15 @@ public:
 	const void *build_rig_chain(const RigParams &p_rig, RigChain &r_chain, const void *p_next = nullptr) const;
 
 	// 2D/3D. Only sends the request; the answer arrives as an event (a mode
-	// change, or one denial per request).
+	// change, or one denial per request). request_display_mode() sends both
+	// parts at once: the rendering mode of that kind (layout, view count) and
+	// the hardware state (the lens). The smooth switch sends them apart.
 	bool request_display_mode(bool p_3d);
+	bool request_rendering_mode(bool p_3d);
+	bool request_hardware_mode(bool p_3d);
+	// The runtime has a rendering mode of that kind to request; without one
+	// the hardware request is the whole switch.
+	bool has_rendering_mode(bool p_3d) const;
 	const RenderingMode *get_active_mode() const;
 	// Per-view size and view count for a window of p_width x p_height: the
 	// window x the active mode's view scale; a one-tile mode (2D) shows only

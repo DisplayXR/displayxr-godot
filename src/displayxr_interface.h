@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "dxr_mode_switch.h"
 #include "dxr_overlay_win32.h"
 #include "dxr_runtime.h"
 #include "dxr_session.h"
@@ -96,7 +97,12 @@ public:
 	static bool is_runtime_available();
 	bool is_session_running() const;
 	bool is_display_3d() const;
+	// Smooth by default: the disparity ramps out before 2D and in after 3D
+	// (mode_switch_seconds, 0 = at once).
 	bool request_display_mode(bool p_3d);
+	bool is_mode_switching() const { return mode_switch.is_active(); }
+	void set_mode_switch_seconds(float p_seconds) { mode_switch.configure(p_seconds); }
+	float get_mode_switch_seconds() const { return mode_switch.get_seconds(); }
 	Dictionary get_display_info() const;
 	bool is_eye_tracking() const { return active_views().is_tracking(); }
 	EyeTrackingMode get_eye_tracking_mode() const;
@@ -104,7 +110,9 @@ public:
 	PackedVector3Array get_eye_positions() const { return active_views().eye_positions(); }
 	Vector3 get_viewer_position() const;
 	PackedVector3Array get_physical_eye_positions() const { return active_views().physical_eye_positions(); }
-	Dictionary capture_atlas(const String &p_path_prefix = String(), bool p_projection_only = false);
+	// Default prefix: <Pictures>/DisplayXR/<app name>-<N>, numbered after the
+	// captures already there (as the Unity and Unreal plugins name them).
+	Dictionary capture_atlas(const String &p_path_prefix = String(), bool p_projection_only = true);
 
 	// From the rig nodes (DisplayXRCamera / DisplayXRDisplay), once per frame.
 	void set_rig(const dxr::RigParams &p_rig);
@@ -148,6 +156,9 @@ private:
 	void emit_session_events(const std::vector<dxr::SessionEvent> &p_events);
 	void set_eye_tracking_signalled(bool p_tracking);
 	void apply_queued_requests();
+	// Advances the smooth 2D/3D switch (real time) and sends its request.
+	void update_mode_switch();
+	String default_atlas_prefix() const;
 	// What the script API reads: the plugin's own session and views, or the
 	// ones the OpenXR wrapper follows.
 	const DisplayXROpenXRExtension *openxr_extension() const;
@@ -191,6 +202,12 @@ private:
 
 	// Requests made before the session runs, applied when it starts (-1 none).
 	int queued_display_mode = -1;
+
+	// The smooth 2D/3D switch: its factor scales the rig's ipd. The mode
+	// last requested until the runtime reports it (-1 none).
+	dxr::ModeSwitch mode_switch;
+	uint64_t mode_switch_ticks_usec = 0;
+	int mode_requested = -1;
 	int queued_eye_tracking_mode = -1;
 
 	// Render target. Recreated when the window size or the mode changes.

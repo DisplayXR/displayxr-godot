@@ -77,7 +77,7 @@ func add_window_ui() -> void:
 
 
 func capture(name: String) -> void:
-	var result: Dictionary = xr.capture_atlas("user://smoke_" + name)
+	var result: Dictionary = xr.capture_atlas("user://smoke_" + name, false)
 	if result.is_empty():
 		failures.append("atlas capture refused")
 	else:
@@ -234,6 +234,10 @@ func _process(_delta: float) -> void:
 	switches += 1
 	print("SMOKE: requesting ", "2D" if is_3d else "3D")
 	xr.request_display_mode(not is_3d)
+	# The smooth switch: 3D -> 2D ramps the disparity out before the mode
+	# request goes out.
+	if is_3d and xr.mode_switch_seconds > 0.0 and not (xr.is_mode_switching() and xr.is_display_3d()):
+		failures.append("frame %d: 3D -> 2D did not start with a disparity ramp" % frame)
 
 
 func _on_mode_changed(is_3d: bool) -> void:

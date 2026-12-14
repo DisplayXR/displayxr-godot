@@ -935,36 +935,45 @@ const RenderingMode *Session::get_active_mode() const {
 	return nullptr;
 }
 
-bool Session::request_display_mode(bool p_3d) {
+bool Session::has_rendering_mode(bool p_3d) const {
+	return xrRequestDisplayRenderingModeDXR_ && find_mode_for_kind(modes, p_3d) != nullptr;
+}
+
+bool Session::request_rendering_mode(bool p_3d) {
 	if (session == XR_NULL_HANDLE || lost) {
 		return false;
 	}
-	const XrDisplayModeDXR hw = p_3d ? XR_DISPLAY_MODE_3D_DXR : XR_DISPLAY_MODE_2D_DXR;
-
-	pending_mode_request = p_3d ? 1 : 0;
 	const RenderingMode *target = find_mode_for_kind(modes, p_3d);
 	if (!target || !xrRequestDisplayRenderingModeDXR_) {
 		// Runtime without a mode table: the hardware request is the switch.
-		const bool sent = xrRequestDisplayModeDXR_ && XR_SUCCEEDED(xrRequestDisplayModeDXR_(session, hw));
-		if (!sent) {
-			pending_mode_request = -1;
-		}
-		return sent;
+		return request_hardware_mode(p_3d);
 	}
-
-	bool sent = false;
-	// 1. The rendering mode of that kind: layout and view count.
-	XrResult result = xrRequestDisplayRenderingModeDXR_(session, target->index);
-	sent |= XR_SUCCEEDED(result);
+	const XrResult result = xrRequestDisplayRenderingModeDXR_(session, target->index);
 	if (XR_FAILED(result)) {
 		log_warn("xrRequestDisplayRenderingModeDXR(", (int64_t)target->index, ") failed: ", xr_str(result));
+		return false;
 	}
-	// 2. The hardware state (the lens), as the Unity and Unreal plugins do.
-	if (xrRequestDisplayModeDXR_) {
-		sent |= XR_SUCCEEDED(xrRequestDisplayModeDXR_(session, hw));
+	pending_mode_request = p_3d ? 1 : 0;
+	return true;
+}
+
+bool Session::request_hardware_mode(bool p_3d) {
+	if (session == XR_NULL_HANDLE || lost || !xrRequestDisplayModeDXR_) {
+		return false;
 	}
-	if (!sent) {
-		pending_mode_request = -1;
+	if (XR_FAILED(xrRequestDisplayModeDXR_(session, p_3d ? XR_DISPLAY_MODE_3D_DXR : XR_DISPLAY_MODE_2D_DXR))) {
+		return false;
+	}
+	pending_mode_request = p_3d ? 1 : 0;
+	return true;
+}
+
+bool Session::request_display_mode(bool p_3d) {
+	// The rendering mode (layout and view count), then the hardware state (the
+	// lens), as the Unity and Unreal plugins do.
+	bool sent = request_rendering_mode(p_3d);
+	if (has_rendering_mode(p_3d)) {
+		sent |= request_hardware_mode(p_3d);
 	}
 	return sent;
 }
