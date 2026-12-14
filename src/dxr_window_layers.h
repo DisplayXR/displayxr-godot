@@ -39,6 +39,7 @@ enum class GraphicsApi {
 	D3D12,
 	VULKAN,
 	OPENGL,
+	METAL,
 };
 
 // A swapchain Godot can copy a texture into.

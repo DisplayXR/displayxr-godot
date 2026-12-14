@@ -98,3 +98,7 @@ First version.
   in the game window and input goes to Godot; libX11 is loaded at run time.
   The game window moves to the 3D display as on Windows. Under Wayland the
   runtime still opens its own window.
+- macOS (Godot's OpenXR module, Metal or Vulkan): the runtime presents into
+  a view over Godot's content view with `XR_DXR_cocoa_window_binding`; input
+  goes to Godot. Window UI layers work on Metal. The library is a universal
+  `.framework` for macOS 10.13 or later, built in CI.

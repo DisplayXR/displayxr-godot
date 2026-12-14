@@ -22,7 +22,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/dxr_runtime.*` | Finds the active runtime (`XR_RUNTIME_JSON`, else the Khronos registry key), loads its DLL in-process, negotiates the loader interface. | `DisplayXRSession::LoadOpenXRLoader` |
 | `src/dxr_session.*` | Instance, system, display info, D3D12 session, events, frame loop, `xrLocateViews` with the view rig, rendering modes, eye tracking mode, atlas capture. On the OpenXR module path it attaches to Godot's instance and session instead of making its own. | `DisplayXRSession` |
 | `src/dxr_views.*` | The located views of one frame: camera offsets, projections, eye positions, tracking edges. | `DisplayXRDevice` (views) |
-| `src/dxr_overlay_window.h`, `src/dxr_overlay_win32.cpp`, `src/dxr_overlay_x11.cpp` | The child window the runtime presents into (Windows, X11; none elsewhere). | `DisplayXRCompositor` (child window) |
+| `src/dxr_overlay_window.h`, `src/dxr_overlay_win32.cpp`, `src/dxr_overlay_x11.cpp`, `src/dxr_overlay_cocoa.mm` | The child window the runtime presents into (Windows, X11, macOS; none elsewhere). | `DisplayXRCompositor` (child window) |
 | `src/dxr_swapchain_d3d12.*` | The runtime's swapchain, its images wrapped as Godot textures. | `DisplayXRCompositor` (swapchain) |
 | `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. On the OpenXR module path it is only the script API. | `DisplayXRDevice` |
 | `src/displayxr_openxr.*` | The OpenXR extension wrapper for Godot's OpenXR module. | — |
@@ -55,8 +55,8 @@ The extension adds:
 
 | Hook | What it does |
 |---|---|
-| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
-| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11. Without the window (Wayland, no libX11) the runtime opens its own. |
+| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux, `XR_DXR_cocoa_window_binding` on macOS), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
+| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11, as the window whose content view is a `GodotContentView` on macOS. Without the window (Wayland, no libX11) the runtime opens its own. |
 | `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. |
 | `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's; a display zone goes in front of it. |
 | `_set_projection_layer_and_get_next_pointer` | The display zone (and its feather) on Godot's projection layer. |
@@ -310,6 +310,19 @@ reaching Godot's process-wide handler. Under Wayland there is no X11 window of
 the process: the plugin closes its connection, and the runtime opens its own
 window.
 
+On macOS the child is an `NSView` with its own `CAMetalLayer` (set before
+`wantsLayer`, so the runtime takes the layer as it is), added over the content
+view of Godot's window, as in the Unity plugin, and bound with
+`XR_DXR_cocoa_window_binding`. Godot keeps presenting into its content view's
+layer underneath. `hitTest:` returns nil, so the mouse goes to Godot's view;
+the view never becomes first responder, so the keyboard stays with Godot. It
+follows the content view through its autoresizing mask, and the render region
+is its bounds in backing (physical) pixels. Because the bound view is not the
+window's content view, the runtime leaves the window's drag and resize to
+AppKit (`XR_DXR_cocoa_window_binding` spec 8). AppKit is used on the main
+thread only. Window UI layers use `XR_KHR_metal_enable` swapchain images on
+Godot's Metal driver.
+
 The game window is moved to the 3D display whenever the display's desktop
 rect is first known or changes, so display info that arrives late (the
 driver identifies the panel after the session starts) still moves it. The
@@ -432,11 +445,11 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 
 ## Not done yet
 
-- Linux and Android builds exist (Godot's OpenXR module path) but are not
-  tried on a 3D display yet. On X11 the runtime presents into a child of the
-  game window; under Wayland and on Android it opens its own window (the
-  Wayland and Android surface bindings are not chained yet). macOS (Metal) is
-  not built.
+- Linux, macOS and Android builds exist (Godot's OpenXR module path) but are
+  not tried on a 3D display yet. On X11 and macOS the runtime presents into a
+  child of the game window; under Wayland and on Android it opens its own
+  window (the Wayland and Android surface bindings are not chained yet). On
+  macOS the window is not moved to the 3D display.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display.)

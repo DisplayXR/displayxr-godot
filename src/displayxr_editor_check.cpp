@@ -11,6 +11,7 @@
 #include <godot_cpp/classes/button.hpp>
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/config_file.hpp>
+#include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
 #include <godot_cpp/classes/editor_undo_redo_manager.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -546,13 +547,17 @@ Finding check_libraries(const Context &p_context) {
 		keys.push_back("android.debug.arm64");
 		keys.push_back("android.release.arm64");
 	}
+	if (!p_context.find_presets("macOS").is_empty()) {
+		keys.push_back("macos.debug");
+		keys.push_back("macos.release");
+	}
 	PackedStringArray missing;
 	for (int64_t i = 0; i < keys.size(); i++) {
 		const String library = config->get_value("libraries", keys[i], String());
 		if (library.is_empty()) {
 			missing.push_back(keys[i] + String(" (not in ") + gdextension.get_file() + String(")"));
-		} else if (!FileAccess::file_exists(library)) {
-			missing.push_back(library.get_file());
+		} else if (library.ends_with(".framework") ? !DirAccess::dir_exists_absolute(library) : !FileAccess::file_exists(library)) {
+			missing.push_back(library.get_file()); // a macOS framework is a folder
 		}
 	}
 	if (missing.is_empty()) {
@@ -565,18 +570,19 @@ Finding check_libraries(const Context &p_context) {
 }
 
 Finding check_other_platforms(const Context &p_context) {
-	Finding f = make("Linux and Android exports",
+	Finding f = make("Linux, macOS and Android exports",
 			"Outside Windows, DisplayXR runs on Godot's OpenXR module only. The plugin's Android library is built for arm64-v8a only.");
 	const PackedStringArray linux = p_context.find_presets("Linux");
+	const PackedStringArray macos = p_context.find_presets("macOS");
 	const PackedStringArray android = p_context.find_presets("Android");
-	if (linux.is_empty() && android.is_empty()) {
-		not_applicable(f, "No Linux or Android export preset.");
+	if (linux.is_empty() && macos.is_empty() && android.is_empty()) {
+		not_applicable(f, "No Linux, macOS or Android export preset.");
 		return f;
 	}
 	PackedStringArray problems;
 	DisplayXRProjectCheck::Status status = DisplayXRProjectCheck::STATUS_PASS;
 	if (!p_context.openxr) {
-		problems.push_back("XR > OpenXR > Enabled is off, so the Linux and Android exports run in 2D");
+		problems.push_back("XR > OpenXR > Enabled is off, so the Linux, macOS and Android exports run in 2D");
 		status = DisplayXRProjectCheck::STATUS_WARNING;
 	}
 	const char *other_abis[] = { "armeabi-v7a", "x86", "x86_64" };
@@ -599,7 +605,7 @@ Finding check_other_platforms(const Context &p_context) {
 		}
 	}
 	if (problems.is_empty()) {
-		f.detail = "Godot's OpenXR module is on, and the Android presets export arm64-v8a only.";
+		f.detail = android.is_empty() ? "Godot's OpenXR module is on." : "Godot's OpenXR module is on, and the Android presets export arm64-v8a only.";
 		return f;
 	}
 	String detail = String("; ").join(problems) + String(".");

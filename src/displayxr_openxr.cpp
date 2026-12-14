@@ -74,6 +74,8 @@ Dictionary DisplayXROpenXRExtension::_get_requested_extensions(uint64_t p_xr_ver
 	request[XR_DXR_WIN32_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #elif defined(__linux__) && !defined(__ANDROID__)
 	request[XR_DXR_XLIB_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
+#elif defined(__APPLE__)
+	request[XR_DXR_COCOA_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #endif
 	return request;
 }
@@ -117,15 +119,20 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 			dxr::Session::extension_version(gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME) >= DisplayXRFeatures::LOCAL_3D_ZONE_MIN_SPEC;
 	feature_extensions.display_zones = ext_display_zones && feature_extensions.local_3d_zone ? dxr::Session::extension_version(gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME) : 0;
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	if (ext_window_binding) {
 		// The runtime presents into a child of the game window, as on the
 		// D3D12 path: Godot keeps presenting its own swapchain to the window.
 		if (overlay.create_in_game_window()) {
 			window_binding = {};
-#ifdef _WIN32
+#if defined(_WIN32)
 			window_binding.type = XR_TYPE_WIN32_WINDOW_BINDING_CREATE_INFO_DXR;
 			window_binding.windowHandle = overlay.get_hwnd();
+#elif defined(__APPLE__)
+			// The view is not the window's content view, so the runtime
+			// leaves the window's drag and resize to AppKit.
+			window_binding.type = XR_TYPE_COCOA_WINDOW_BINDING_CREATE_INFO_DXR;
+			window_binding.viewHandle = overlay.get_ns_view();
 #else
 			window_binding.type = XR_TYPE_XLIB_WINDOW_BINDING_CREATE_INFO_DXR;
 			window_binding.xDisplay = static_cast<Display *>(overlay.get_x11_display());
@@ -204,6 +211,8 @@ void DisplayXROpenXRExtension::pick_window_layer_format() {
 	} else if (driver.begins_with("opengl")) {
 		api = dxr::GraphicsApi::OPENGL; // the copy needs WGL
 #endif
+	} else if (driver == "metal") {
+		api = dxr::GraphicsApi::METAL;
 	} else {
 		dxr::log_warn("window UI layers do not support the ", driver, " driver; DisplayXRWindowUI is not shown in 3D.");
 		return;

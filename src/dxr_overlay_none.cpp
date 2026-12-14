@@ -3,7 +3,7 @@
 //
 // Platforms without a child window: the runtime opens its own window.
 
-#if !defined(_WIN32) && !(defined(__linux__) && !defined(__ANDROID__))
+#if !defined(_WIN32) && !defined(__APPLE__) && !(defined(__linux__) && !defined(__ANDROID__))
 
 #include "dxr_overlay_window.h"
 

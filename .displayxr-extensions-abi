@@ -16,7 +16,7 @@
 # cadence. This file is the only coupling between the two repos.
 
 # display_info spec 28, view_rig spec 5, win32_window_binding spec 9,
-# xlib_window_binding spec 2,
+# xlib_window_binding spec 2, cocoa_window_binding spec 8,
 # atlas_capture spec 3, cursor_depth spec 10, display_zones spec 3,
 # local_3d_zone spec 5, weave spec 21 (only for the types cursor_depth uses).
 65d6391b2e466b0351255ae3af16040413ebecdf

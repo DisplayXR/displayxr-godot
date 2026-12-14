@@ -61,7 +61,7 @@ jobs:
           echo "Pinned displayxr-extensions ref: $PIN"
           BASE="https://raw.githubusercontent.com/DisplayXR/displayxr-extensions/$PIN/include/openxr"
           VEND="src/thirdparty/openxr"
-          HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h XR_DXR_xlib_window_binding.h XR_DXR_atlas_capture.h XR_DXR_cursor_depth.h XR_DXR_display_zones.h XR_DXR_local_3d_zone.h XR_DXR_weave.h"
+          HEADERS="XR_DXR_display_info.h XR_DXR_view_rig.h XR_DXR_win32_window_binding.h XR_DXR_xlib_window_binding.h XR_DXR_cocoa_window_binding.h XR_DXR_atlas_capture.h XR_DXR_cursor_depth.h XR_DXR_display_zones.h XR_DXR_local_3d_zone.h XR_DXR_weave.h"
           rc=0
           for h in $HEADERS; do
             if ! curl -fsSL "$BASE/$h" -o "/tmp/$h"; then
@@ -96,6 +96,10 @@ jobs:
             os: ubuntu-22.04
             flags: platform=android arch=arm64
             files: project/addons/displayxr/bin/*.so
+          - name: macos
+            os: macos-latest
+            flags: platform=macos arch=universal
+            files: project/addons/displayxr/bin/*.framework
     steps:
       - uses: actions/checkout@v5
         with:

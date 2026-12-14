@@ -6,7 +6,8 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 
 **Status:** first version. Godot 4.8 or later on Windows: on Godot's OpenXR
 module (Vulkan, Direct3D 12 or OpenGL) or on the plugin's own session
-(Direct3D 12).
+(Direct3D 12). Linux, macOS and Android builds run on Godot's OpenXR module
+and are not tried on a 3D display yet.
 
 ## Contents
 
@@ -75,9 +76,12 @@ does. See [docs/Architecture.md](docs/Architecture.md).
 ## Requirements
 
 - Godot 4.8 or later (the XR camera API the plugin uses is new in 4.8).
-- Windows 10/11, 64-bit.
-- With Godot's OpenXR module on: Forward+ or Mobile on Vulkan or Direct3D 12,
-  or Compatibility. With it off: Forward+ or Mobile on Direct3D 12.
+- Windows 10/11, 64-bit. Also built for Linux x86_64, macOS 10.13 or later
+  and Android arm64 (Godot's OpenXR module only; see
+  [Limitations](#limitations)).
+- With Godot's OpenXR module on: Forward+ or Mobile on Vulkan or Direct3D 12
+  (Metal on macOS), or Compatibility (not on macOS). With it off: Forward+ or
+  Mobile on Direct3D 12.
 - The DisplayXR runtime installed and set as the active OpenXR runtime
   (see [displayxr-runtime](https://github.com/DisplayXR/displayxr-runtime)).
 
@@ -95,9 +99,10 @@ python -m SCons target=template_debug
 python -m SCons target=template_release
 ```
 
-The DLLs land in `project/addons/displayxr/bin/`. Linux and Android build the
-same way (`platform=linux` or `platform=android arch=arm64`; Android needs
-`ANDROID_HOME` and an NDK, `ndk_version=...`). `godot-cpp` is a submodule
+The DLLs land in `project/addons/displayxr/bin/`. Linux, macOS and Android
+build the same way (`platform=linux`, `platform=macos` on a Mac, which makes
+a universal `.framework` for macOS 10.13 or later, or `platform=android
+arch=arm64`; Android needs `ANDROID_HOME` and an NDK, `ndk_version=...`). `godot-cpp` is a submodule
 pinned to `10.0.0-stable`; it is built against `api/extension_api-4-8.json`,
 the API dump of Godot 4.8 (`godot --dump-extension-api`).
 
@@ -337,8 +342,8 @@ changes anything by itself.
 | Rig in the main scene | The main scene has no rig node, a rig node outside an `XROrigin3D`, or only rigs with `auto_start` off. Fix opens the main scene and adds a camera-centric rig; save the scene to keep it. |
 | 2D UI in 3D | The main scene (with its instanced scenes) has a visible `CanvasLayer` that is not a `DisplayXRWindowUI`, or `Control`s on the root canvas: Godot draws no 2D into the stereo views, so they are not shown while 3D runs. |
 | Physics object picking | Off (a note: `CollisionObject3D` mouse events need it). |
-| Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux or Android when the project has an export preset for them. |
-| Linux and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
+| Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux, macOS or Android when the project has an export preset for them. |
+| Linux, macOS and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
 | App manifest ID | `displayxr/app_manifest/id` is not a valid id. |
 | DisplayXR runtime on this machine | The active OpenXR runtime is not DisplayXR (a note; **Open** goes to the runtime's download page). |
 
@@ -712,10 +717,10 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 
 ## Limitations
 
-- Windows is the tested platform. Linux and Android build (OpenXR module path)
-  but are not tried on a 3D display yet. On Linux under X11 the 3D image shows
-  in the game window; under Wayland and on Android the runtime opens its own
-  window. macOS is not built.
+- Windows is the tested platform. Linux, macOS and Android build (OpenXR
+  module path) but are not tried on a 3D display yet. On Linux under X11 and on
+  macOS the 3D image shows in the game window; under Wayland and on Android the
+  runtime opens its own window.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.

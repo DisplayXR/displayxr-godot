@@ -127,6 +127,8 @@ private:
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)
 	XrXlibWindowBindingCreateInfoDXR window_binding = {};
+#elif defined(__APPLE__)
+	XrCocoaWindowBindingCreateInfoDXR window_binding = {};
 #endif
 
 	Ref<OpenXRInterface> openxr_interface; // found on the first frame

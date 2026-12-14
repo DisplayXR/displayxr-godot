@@ -15,6 +15,9 @@
 //   X11      a child window that selects no events, so X delivers them to
 //            the game window (dxr_overlay_x11.cpp); it is made unmapped,
 //            since the server would show it before the runtime presents
+//   macOS    an NSView with its own CAMetalLayer over Godot's content view;
+//            hitTest: returns nil, so the mouse goes to Godot's view
+//            (dxr_overlay_cocoa.mm)
 //
 // Elsewhere there is no child window, and the runtime opens its own.
 
@@ -28,8 +31,9 @@ class OverlayWindow {
 public:
 	~OverlayWindow() { destroy(); }
 
-	// Makes the child window in p_parent, the game window (an HWND; Windows
-	// only, where the own session passes Godot's window).
+	// Makes the child window in p_parent, the game window (an HWND on
+	// Windows, where the own session passes Godot's window; an X11 Window;
+	// an NSWindow on macOS).
 	bool create(void *p_parent);
 
 	// Finds this process's game window without Godot's DisplayServer (which
@@ -39,7 +43,7 @@ public:
 
 	// Shows the child window while a session presents into it, and hides it
 	// otherwise, so the game's own image shows when no session runs. A child
-	// window is made shown on Windows and hidden on X11.
+	// window is made shown on Windows and macOS, hidden on X11.
 	void show();
 	void hide();
 
@@ -55,10 +59,11 @@ public:
 	void *get_hwnd() const { return (void *)window; } // Windows
 	void *get_x11_display() const { return display; } // X11: an Xlib Display*
 	unsigned long get_x11_window() const { return (unsigned long)window; } // X11: a Window (XID)
+	void *get_ns_view() const { return (void *)window; } // macOS: an NSView*
 
 private:
 	// Unused where there is no child window.
-	uintptr_t window = 0; // HWND, or X11 Window
+	uintptr_t window = 0; // HWND, X11 Window, or NSView*
 	[[maybe_unused]] uintptr_t parent = 0;
 	void *display = nullptr; // X11: the plugin's own Xlib connection
 	[[maybe_unused]] uint32_t width = 0; // X11: the child's size, to skip resizes that change nothing

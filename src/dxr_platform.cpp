@@ -11,11 +11,13 @@
 #include <cstdlib>
 #include <vector>
 
-#ifdef _WIN32
+#if defined(_WIN32)
 #include "dxr_d3d12.h"
 #include <dxgi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#elif defined(__APPLE__)
+#include <crt_externs.h>
 #else
 #include <fstream>
 #include <iterator>
@@ -56,6 +58,19 @@ std::vector<std::string> process_arguments() {
 		args.push_back(to_utf8(argv[i]));
 	}
 	LocalFree(argv);
+	return args;
+}
+
+#elif defined(__APPLE__)
+
+std::vector<std::string> process_arguments() {
+	// macOS has no /proc: the arguments the process started with.
+	std::vector<std::string> args;
+	const int count = *_NSGetArgc();
+	char **argv = *_NSGetArgv();
+	for (int i = 0; i < count && argv && argv[i]; i++) {
+		args.push_back(argv[i]);
+	}
 	return args;
 }
 
