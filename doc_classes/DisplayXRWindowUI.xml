@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRWindowUI" inherits="CanvasLayer" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A CanvasLayer that stays visible while DisplayXR shows 3D.
+	</brief_description>
+	<description>
+		Godot draws no 2D canvas into a stereo view, so a plain [CanvasLayer] disappears while DisplayXR shows 3D. Put 2D UI in a [DisplayXRWindowUI] instead. While DisplayXR runs, its canvas is drawn into an image that the runtime composites over the 3D views across the whole window, at the depth set by [member disparity]. The node stays in the main viewport, so its Controls get input as in any [CanvasLayer]. Without DisplayXR, and in the editor, it is an ordinary [CanvasLayer].
+		Several layers are drawn in the order of [member CanvasLayer.layer], lowest first. A hidden layer is not drawn. [DisplayXRLocal2D] layers go under these layers.
+		While DisplayXR runs, the main viewport's 2D units, which the Controls lay out in, are the render target's pixels, not the window's. On the plugin's own session they change with the display mode, so anchor the Controls rather than giving them fixed sizes.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="is_layered" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the runtime draws this layer's canvas: DisplayXR runs and can draw window layers ([DisplayXRLocal2D]: and Local2D layers). Returns [code]false[/code] while it is an ordinary [CanvasLayer].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="disparity" type="float" setter="set_disparity" getter="get_disparity" default="0.0">
+			Depth of the layer: the horizontal shift between the two views, as a fraction of the window width. 0 puts the layer on the display surface, positive values behind it, negative values in front of it. The inspector offers -0.05 to 0.05; larger values can be typed. Not used by [DisplayXRLocal2D], which is always flat.
+		</member>
+		<member name="resolution_scale" type="float" setter="set_resolution_scale" getter="get_resolution_scale" default="1.0">
+			Size of the image the canvas is drawn into, as a fraction of the window's pixel size ([DisplayXRLocal2D]: of its rect's pixel size), from 0.1 to 1. Lower values draw fewer pixels; the image still covers the same part of the window.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRRig" inherits="XRCamera3D" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class of the DisplayXR rig nodes, [DisplayXRCamera] and [DisplayXRDisplay].
+	</brief_description>
+	<description>
+		An [XRCamera3D] that renders the scene on a DisplayXR 3D display. Each frame the runtime returns the eye poses and off-axis projections for the viewer's tracked eyes, relative to this node, and Godot renders the views from them. The node's transform is the rig pose: place and move it like any camera, under an [XROrigin3D]. This class cannot be added to a scene by itself: use [DisplayXRCamera] (camera-centric) or [DisplayXRDisplay] (display-centric).
+		With [member auto_start] on, the node starts DisplayXR when the scene runs, becomes the current camera and turns on XR for its viewport. While DisplayXR is not running (in the editor, without a runtime, or after a fall back to 2D), the node is an ordinary camera with the rig's framing. The rig owns the projection, so [member Camera3D.fov], [member Camera3D.projection], [member Camera3D.size] and [member Camera3D.frustum_offset] are hidden in the inspector.
+		A scene can have several rig nodes. The current camera's rig drives the views: call [method Camera3D.make_current] on another rig node to switch.
+		[method Camera3D.project_ray_origin] and the other screen-to-world methods of [Camera3D] do not know the eyes' frustums while XR renders the window. Use the stereo versions of this class instead. Their screen points are in the main viewport's 2D units, the units of its input events. While a display zone is active (see [method DisplayXRInterface.set_display_zone]), they map to the zone.
+		The node does its work in notifications, so a script that extends it keeps its behaviour.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_eye_transform" qualifiers="const">
+			<return type="Transform3D" />
+			<param index="0" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns the pose of [param eye] in world space. Its basis is the node's: the views look down the node's -Z axis. While this rig does not render DisplayXR's views, every eye is the plain camera's eye.
+			</description>
+		</method>
+		<method name="is_stereo_position_behind" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="world_point" type="Vector3" />
+			<param index="1" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns [code]true[/code] if [param world_point] is not in front of the near plane of [param eye], which lies [member Camera3D.near] in front of the eye. [method unproject_stereo_position] returns [code]Vector2(0, 0)[/code] for a point at or behind the eye.
+			</description>
+		</method>
+		<method name="is_xr_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while DisplayXR runs and this node is bound to it. Only the current camera's rig drives the views, so an active rig that is not current is ready to take over when it is made current.
+			</description>
+		</method>
+		<method name="project_stereo_position" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="screen_point" type="Vector2" />
+			<param index="1" name="z_depth" type="float" />
+			<param index="2" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns the world point that [param eye] sees at [param screen_point], [param z_depth] in front of the eye. [param z_depth] is a distance in world units along the eye's view axis (-Z), not along the ray. [param screen_point] is in the main viewport's 2D units.
+			</description>
+		</method>
+		<method name="project_stereo_ray_normal" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="screen_point" type="Vector2" />
+			<param index="1" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns the direction of the ray from [param eye] through [param screen_point], in world space and normalized. [param screen_point] is in the main viewport's 2D units. The ray starts at [method project_stereo_ray_origin].
+			</description>
+		</method>
+		<method name="project_stereo_ray_origin" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="screen_point" type="Vector2" />
+			<param index="1" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns the world position the ray through [param screen_point] starts from: the position of [param eye]. It is the same for every screen point.
+			</description>
+		</method>
+		<method name="start">
+			<return type="bool" />
+			<description>
+				Starts DisplayXR, binds this node to it, makes it the current camera and turns on XR for its viewport. Returns [code]false[/code] in the editor, outside the scene tree, or when DisplayXR cannot start (no runtime, an unsupported renderer or thread model, or the runtime on another GPU); the node then stays an ordinary camera and the log says why. The node calls it when it is ready if [member auto_start] is on.
+			</description>
+		</method>
+		<method name="unproject_stereo_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="world_point" type="Vector3" />
+			<param index="1" name="eye" type="int" enum="DisplayXRRig.Eye" default="0" />
+			<description>
+				Returns the screen point at which [param eye] sees [param world_point], in the main viewport's 2D units. Returns [code]Vector2(0, 0)[/code] for a point at or behind the eye: see [method is_stereo_position_behind].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="auto_start" type="bool" setter="set_auto_start" getter="get_auto_start" default="true">
+			If [code]true[/code], the node calls [method start] when it is ready in a running game. If [code]false[/code], call [method start] yourself. The node still joins when another rig node or a script starts DisplayXR, so it is ready to be made current.
+		</member>
+		<member name="ipd_factor" type="float" setter="set_ipd_factor" getter="get_ipd_factor" default="1.0">
+			Scales the separation of the two eyes. 1 keeps the separation of the viewer's tracked eyes; 0 gives two equal views with no stereo. Negative values are set to 0. [DisplayXRCamera] uses any value from 0 up; [DisplayXRDisplay] uses values above 1 as 1. During an eased 2D/3D switch the value sent to the runtime is lowered further (see [member DisplayXRInterface.mode_switch_seconds]); the property keeps its value.
+		</member>
+		<member name="parallax_factor" type="float" setter="set_parallax_factor" getter="get_parallax_factor" default="1.0">
+			Scales head-motion parallax: how far the views move when the viewer's head moves. 1 follows the tracked head; smaller values move the views less, and 0 leaves no head-motion parallax. Negative values are set to 0. [DisplayXRCamera] uses any value from 0 up; [DisplayXRDisplay] uses values above 1 as 1.
+		</member>
+		<member name="stereo_object_picking" type="bool" setter="set_stereo_object_picking" getter="get_stereo_object_picking" default="true">
+			If [code]true[/code], the rig does the viewport's physics object picking while it is the current camera and its view is not a plain [Camera3D] view (it renders DisplayXR's views, or it is a [DisplayXRDisplay] whose plain eye sits off the node), and the viewport has [member Viewport.physics_object_picking] on. The ray goes from between the eyes through the display. Physics bodies get [signal CollisionObject3D.mouse_entered], [signal CollisionObject3D.mouse_exited], [signal CollisionObject3D.input_event] and [method CollisionObject3D._input_event] as with Godot's own picking, [member CollisionObject3D.input_ray_pickable] and [member CollisionObject3D.input_capture_on_drag] included. The rig turns the viewport's own picking off while it picks and back on when it stops.
+			If [code]false[/code], picking is left to Godot, which turns it off in a stereo view.
+		</member>
+	</members>
+	<constants>
+		<constant name="EYE_CENTER" value="0" enum="Eye">
+			The point between the two eyes, looking through the window both views share. A viewer points from here; the rig's own picking uses it.
+		</constant>
+		<constant name="EYE_LEFT" value="1" enum="Eye">
+			The left eye.
+		</constant>
+		<constant name="EYE_RIGHT" value="2" enum="Eye">
+			The right eye.
+		</constant>
+	</constants>
+</class>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRDisplay" inherits="DisplayXRRig" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Display-centric DisplayXR rig: the node is a window into the scene.
+	</brief_description>
+	<description>
+		A [DisplayXRRig] whose node is the centre of a virtual display, a window into the scene. The scene sits behind it, along the node's -Z axis, and the viewer looks through the display as through a window. [member virtual_display_height] sets the size of that window in the world.
+		Here [member DisplayXRRig.ipd_factor] and [member DisplayXRRig.parallax_factor] are fractions of the real values, from 0 to 1: values above 1 are used as 1.
+		Add it under an [XROrigin3D]. Without DisplayXR it renders as an ordinary camera that looks from the display's nominal viewer position through the virtual display. In the editor's 3D view it shows the virtual display in orange and the frustum from the nominal viewer. The editor does not run DisplayXR, so it draws them for a 16:9 display, 0.194 m tall, viewed from 0.6 m.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_effective_display_height" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the height of the virtual display in world units: [member virtual_display_height], or, when that is 0, the physical display height in metres that the runtime reports. Before the runtime reports the display, and in the editor, the physical height is taken as 0.194 m.
+			</description>
+		</method>
+		<method name="get_nominal_viewer" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns the display's nominal viewer position (the viewing position it is designed for) relative to the node, in world units, with [member perspective_factor] applied. The runtime reports it in metres from the display centre; it is scaled to world units by [member virtual_display_height] over the physical display height. Before the runtime reports the display, and in the editor, it is 0.6 m in front of the display centre.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="perspective_factor" type="float" setter="set_perspective_factor" getter="get_perspective_factor" default="1.0">
+			Scales the eye positions about the display centre (object perspective), from 0.1 to 10. Values above 1 put the eyes farther from the virtual display; values below 1 bring them nearer.
+		</member>
+		<member name="virtual_display_height" type="float" setter="set_virtual_display_height" getter="get_virtual_display_height" default="0.0">
+			Height of the virtual display in world units. Eye positions are scaled from metres by this height over the physical display height. 0 uses the physical height, so one world unit is one metre. Negative values are set to 0.
+		</member>
+	</members>
+</class>
