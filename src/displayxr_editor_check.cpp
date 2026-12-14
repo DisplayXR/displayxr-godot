@@ -412,69 +412,124 @@ struct PlainUi {
 	PackedStringArray controls; // Controls on the root canvas
 };
 
-void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p_depth, bool p_in_layer, bool p_parent_is_canvas_item, PlainUi &r_ui) {
+// A SceneState path ("." for the root, "./A/B", or "A/B" for a node added
+// under an instance's own children) as "", "A/B".
+String scene_path(const String &p_path) {
+	return p_path == "." ? String() : p_path.trim_prefix("./");
+}
+
+// Every node of a scene by its scene_path.
+Dictionary index_scene(const Ref<SceneState> &p_state) {
+	Dictionary index;
+	for (int32_t k = 0; k < p_state->get_node_count(); k++) {
+		index[scene_path(String(p_state->get_node_path(k)))] = k;
+	}
+	return index;
+}
+
+// Node p_node's class; for an instanced node, the class of the instanced
+// scene's root.
+StringName node_type(const Ref<SceneState> &p_state, int32_t p_node, int p_depth) {
+	const StringName type = p_state->get_node_type(p_node);
+	if (type != StringName() || p_depth > 16) {
+		return type;
+	}
+	const Ref<PackedScene> instance = p_state->get_node_instance(p_node);
+	if (instance.is_null()) {
+		return StringName();
+	}
+	const Ref<SceneState> inner = instance->get_state();
+	return inner.is_valid() && inner->get_node_count() > 0 ? node_type(inner, 0, p_depth + 1) : StringName();
+}
+
+// The class of the node at p_path (scene_path form) in p_state, looking
+// into instanced scenes for nodes this scene does not list itself (an
+// instance's own children). Empty if unknown.
+StringName type_in_scene(const Ref<SceneState> &p_state, const Dictionary &p_index, const String &p_path, int p_depth) {
+	if (p_state.is_null() || p_depth > 16) {
+		return StringName();
+	}
+	const Variant found = p_index.get(p_path, Variant());
+	if (found.get_type() == Variant::INT) {
+		return node_type(p_state, (int32_t)(int64_t)found, p_depth);
+	}
+	// The deepest instanced node above p_path, then the rest of the path in
+	// its scene.
+	for (String up = p_path; !up.is_empty();) {
+		up = up.contains("/") ? up.get_base_dir() : String();
+		const Variant above = p_index.get(up, Variant());
+		if (above.get_type() != Variant::INT) {
+			continue;
+		}
+		const Ref<PackedScene> instance = p_state->get_node_instance((int32_t)(int64_t)above);
+		if (instance.is_null()) {
+			return StringName(); // a plain node that does not list this child
+		}
+		const Ref<SceneState> inner = instance->get_state();
+		if (inner.is_null()) {
+			return StringName();
+		}
+		const String rest = up.is_empty() ? p_path : p_path.substr(up.length() + 1);
+		return type_in_scene(inner, index_scene(inner), rest, p_depth + 1);
+	}
+	return StringName();
+}
+
+// p_off_root: the scene's root is not on the root viewport's canvas (it is
+// under a CanvasLayer or a Viewport of the outer scene).
+void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p_depth, bool p_off_root, bool p_parent_is_canvas_item, PlainUi &r_ui) {
 	if (p_state.is_null() || p_depth > 16) {
 		return;
 	}
 	ClassDBSingleton *classes = ClassDBSingleton::get_singleton();
-	const int32_t count = p_state->get_node_count();
-	std::vector<String> paths(count);
-	for (int32_t i = 0; i < count; i++) {
-		paths[i] = String(p_state->get_node_path(i));
-	}
-	auto type_at = [&](const String &p_path) -> StringName {
-		for (int32_t k = 0; k < count; k++) {
-			if (paths[k] == p_path) {
-				return p_state->get_node_type(k);
-			}
-		}
-		return StringName();
-	};
 	auto is_a = [&](const StringName &p_type, const char *p_class) {
 		return p_type != StringName() && classes->is_parent_class(p_type, p_class);
 	};
+	const Dictionary index = index_scene(p_state);
+	const int32_t count = p_state->get_node_count();
 	for (int32_t i = 0; i < count; i++) {
-		const String local = paths[i].trim_prefix("./");
-		const String path = local == "." ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
+		const String local = scene_path(String(p_state->get_node_path(i)));
+		const String path = local.is_empty() ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
 		const String shown = path.is_empty() ? String(p_state->get_node_name(i)) : path;
-		// A CanvasLayer among this node's ancestors in this scene, and the
-		// parent's type (node 0's parent is outside this scene).
-		bool in_layer = p_in_layer;
+		// Off the root canvas: a CanvasLayer (its own canvas) or a Viewport
+		// (SubViewport, Window: its own canvas too) among this node's
+		// ancestors. Node 0's parent is in the outer scene.
+		bool off_root = p_off_root;
 		bool parent_is_canvas_item = p_parent_is_canvas_item;
 		if (i > 0) {
-			const String parent = String(p_state->get_node_path(i, true));
-			parent_is_canvas_item = is_a(type_at(parent), "CanvasItem");
-			for (String up = parent; !in_layer && !up.is_empty() && up != "."; up = up.contains("/") ? up.get_base_dir() : String()) {
-				in_layer = is_a(type_at(up), "CanvasLayer");
+			const String parent = scene_path(String(p_state->get_node_path(i, true)));
+			parent_is_canvas_item = is_a(type_in_scene(p_state, index, parent, p_depth), "CanvasItem");
+			for (String up = parent; !off_root; up = up.contains("/") ? up.get_base_dir() : String()) {
+				const StringName type = type_in_scene(p_state, index, up, p_depth);
+				off_root = is_a(type, "CanvasLayer") || is_a(type, "Viewport");
+				if (up.is_empty()) {
+					break;
+				}
 			}
-			in_layer = in_layer || is_a(type_at("."), "CanvasLayer");
 		}
-		const StringName type = p_state->get_node_type(i);
-		if (type == StringName()) {
-			const Ref<PackedScene> instance = p_state->get_node_instance(i);
-			if (instance.is_valid()) {
-				find_plain_ui(instance->get_state(), path, p_depth + 1, in_layer, parent_is_canvas_item, r_ui);
-			}
-			continue;
-		}
+		// Properties this scene sets on the node, on an instance too.
 		bool visible = true;
-		bool custom_viewport = false;
 		for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
-			const StringName name = p_state->get_node_property_name(i, j);
-			if (name == StringName("visible")) {
+			if (p_state->get_node_property_name(i, j) == StringName("visible")) {
 				visible = p_state->get_node_property_value(i, j);
-			} else if (name == StringName("custom_viewport")) {
-				custom_viewport = p_state->get_node_property_value(i, j).get_type() != Variant::NIL;
 			}
 		}
 		if (!visible) {
 			continue;
 		}
+		if (p_state->get_node_type(i) == StringName()) {
+			const Ref<PackedScene> instance = p_state->get_node_instance(i);
+			if (instance.is_valid()) {
+				find_plain_ui(instance->get_state(), path, p_depth + 1, off_root, parent_is_canvas_item, r_ui);
+			}
+			continue;
+		}
+		const StringName type = p_state->get_node_type(i);
 		if (is_a(type, "CanvasLayer")) {
-			if (!in_layer && !custom_viewport && !is_a(type, "DisplayXRWindowUI")) {
+			if (!off_root && !is_a(type, "DisplayXRWindowUI")) {
 				r_ui.layers.push_back(shown);
 			}
-		} else if (is_a(type, "Control") && !in_layer && !parent_is_canvas_item) {
+		} else if (is_a(type, "Control") && !off_root && !parent_is_canvas_item) {
 			r_ui.controls.push_back(shown);
 		}
 	}

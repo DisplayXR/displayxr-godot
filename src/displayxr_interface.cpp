@@ -861,7 +861,7 @@ void DisplayXRInterface::_process() {
 	update_root_3d_scale(true);
 	// Once per session, at the first stereo frame (the own session draws 2D
 	// in its 2D mode; Godot's OpenXR module always renders both views).
-	if (!plain_ui_checked && (openxr_module || view_count > 1)) {
+	if (!plain_ui_checked && (openxr_module || (view_count > 1 && swapchain.is_valid()))) {
 		plain_ui_checked = true;
 		log_plain_ui();
 	}
