@@ -8,6 +8,7 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -35,6 +36,12 @@ const char *SETTING_DISABLE_VSYNC = "displayxr/rendering/disable_vsync";
 constexpr int STABLE_FRAMES_BEFORE_RESIZE = 3;
 // While the display size is unknown, ask the runtime again about once a second.
 constexpr int DISPLAY_INFO_POLL_FRAMES = 60;
+
+// After STOPPING the runtime normally answers xrEndSession with READY (the
+// session goes on) or EXITING (the app quits) at once. A session that stays
+// stopped this long leaves the child window over a game that renders nothing,
+// so the game goes back to 2D.
+constexpr int64_t STOPPED_FALLBACK_MS = 3000;
 
 bool get_setting_bool(const char *p_name, bool p_default) {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
@@ -97,7 +104,6 @@ void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_display_info"), &DisplayXRInterface::get_display_info);
 	ClassDB::bind_method(D_METHOD("is_eye_tracking"), &DisplayXRInterface::is_eye_tracking);
 	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
-	ClassDB::bind_method(D_METHOD("_fall_back_to_2d_deferred"), &DisplayXRInterface::teardown);
 
 	ADD_SIGNAL(MethodInfo("display_mode_changed", PropertyInfo(Variant::BOOL, "is_3d")));
 	ADD_SIGNAL(MethodInfo("display_mode_request_denied", PropertyInfo(Variant::INT, "requested_3d"), PropertyInfo(Variant::INT, "reason")));
@@ -215,15 +221,6 @@ bool DisplayXRInterface::_initialize() {
 	head_tracker->set_tracker_name("head");
 	XRServer::get_singleton()->add_tracker(head_tracker);
 
-	// xrWaitFrame paces the loop; Godot's own vsync on top would halve it.
-	if (get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
-		previous_vsync = ds->window_get_vsync_mode(0);
-		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
-			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
-			vsync_changed = true;
-		}
-	}
-
 	initialized = true;
 	XRServer *xr_server = XRServer::get_singleton();
 	if (xr_server->get_primary_interface().ptr() != this) {
@@ -233,6 +230,25 @@ bool DisplayXRInterface::_initialize() {
 	update_render_target(true);
 	dxr::log_info("started.");
 	return true;
+}
+
+void DisplayXRInterface::set_vsync_for_session(bool p_running) {
+	// While the session runs, xrWaitFrame paces the loop and Godot's own vsync
+	// on top would halve it. Otherwise nothing paces it: vsync comes back.
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds) {
+		return;
+	}
+	if (p_running && !vsync_changed && get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
+		previous_vsync = ds->window_get_vsync_mode(0);
+		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
+			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
+			vsync_changed = true;
+		}
+	} else if (!p_running && vsync_changed) {
+		ds->window_set_vsync_mode(previous_vsync, 0);
+		vsync_changed = false;
+	}
 }
 
 void DisplayXRInterface::_uninitialize() {
@@ -246,7 +262,7 @@ void DisplayXRInterface::teardown() {
 	swapchain.destroy();
 	session.shutdown();
 	overlay.destroy();
-	runtime.unload();
+	// The runtime DLL stays loaded (see dxr_runtime.h).
 
 	XRServer *xr_server = XRServer::get_singleton();
 	if (xr_server) {
@@ -259,10 +275,7 @@ void DisplayXRInterface::teardown() {
 	}
 	head_tracker.unref();
 
-	if (vsync_changed && DisplayServer::get_singleton()) {
-		DisplayServer::get_singleton()->window_set_vsync_mode(previous_vsync, 0);
-	}
-	vsync_changed = false;
+	set_vsync_for_session(false);
 
 	const bool was_initialized = initialized;
 	initialized = false;
@@ -271,6 +284,7 @@ void DisplayXRInterface::teardown() {
 	d3d_queue = nullptr;
 	render_size = Size2i(0, 0);
 	have_views = false;
+	stopped_since_ms = -1;
 
 	if (was_initialized) {
 		dxr::log_info("submitted ", frames_submitted, " frame(s) with an image, ", frames_empty, " without.");
@@ -385,6 +399,10 @@ void DisplayXRInterface::handle_events() {
 	session.poll_events(events);
 	for (const dxr::SessionEvent &e : events) {
 		switch (e.type) {
+			case dxr::SessionEvent::SESSION_STARTED:
+				stopped_since_ms = -1;
+				set_vsync_for_session(true);
+				break;
 			case dxr::SessionEvent::MODE_CHANGED:
 				// The layout follows in update_render_target().
 				session.refresh_display_info();
@@ -397,6 +415,9 @@ void DisplayXRInterface::handle_events() {
 				session.refresh_display_info();
 				break;
 			case dxr::SessionEvent::SESSION_STOPPED:
+				// Nothing paces the loop without frames: vsync comes back.
+				set_vsync_for_session(false);
+				stopped_since_ms = (int64_t)Time::get_singleton()->get_ticks_msec();
 				emit_signal("session_stopped");
 				break;
 			case dxr::SessionEvent::SESSION_LOST:
@@ -417,7 +438,7 @@ void DisplayXRInterface::handle_events() {
 void DisplayXRInterface::fall_back_to_2d(const char *p_why) {
 	dxr::log_warn(p_why, "; continuing in 2D.");
 	// Not from inside XRServer's process loop: at the end of the frame.
-	call_deferred("_fall_back_to_2d_deferred");
+	callable_mp(this, &DisplayXRInterface::teardown).call_deferred();
 }
 
 void DisplayXRInterface::_process() {
@@ -432,6 +453,10 @@ void DisplayXRInterface::_process() {
 	if (session.is_lost()) {
 		have_views = false;
 		return;
+	}
+	if (stopped_since_ms >= 0 && (int64_t)Time::get_singleton()->get_ticks_msec() - stopped_since_ms > STOPPED_FALLBACK_MS) {
+		stopped_since_ms = -1;
+		fall_back_to_2d("the runtime stopped the session and did not start it again");
 	}
 	update_render_target(false);
 	if (!session.is_session_running()) {

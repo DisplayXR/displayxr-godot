@@ -63,7 +63,11 @@ bool DisplayXRRig::start() {
 		return false;
 	}
 	make_current();
-	get_viewport()->set_use_xr(true);
+	Viewport *viewport = get_viewport();
+	if (!viewport->is_using_xr()) {
+		viewport->set_use_xr(true);
+		enabled_viewport_xr = true;
+	}
 	xr_active = true;
 	// Before the next frame's views are located: node _process runs after
 	// the XR server's.
@@ -88,8 +92,13 @@ void DisplayXRRig::_process(double p_delta) {
 		return;
 	}
 	if (xr_active && !xr->is_initialized()) {
-		// DisplayXR stopped (session lost): render as a normal camera.
+		// DisplayXR stopped (a fallback to 2D): render as a normal camera.
 		xr_active = false;
+		// A rig in a SubViewport: the interface only resets the main viewport.
+		if (enabled_viewport_xr) {
+			enabled_viewport_xr = false;
+			get_viewport()->set_use_xr(false);
+		}
 	}
 	if (!xr_active) {
 		apply_fallback_projection();

@@ -86,6 +86,9 @@ private:
 	void update_render_target(bool p_force);
 	bool recreate_swapchain(uint32_t p_width, uint32_t p_height, uint32_t p_layers);
 	void handle_events();
+	// Godot's vsync off while the session runs (xrWaitFrame paces the loop),
+	// back to what it was otherwise.
+	void set_vsync_for_session(bool p_running);
 	void fall_back_to_2d(const char *p_why);
 	void teardown();
 
@@ -103,6 +106,8 @@ private:
 	bool initialized = false;
 	bool vsync_changed = false;
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
+	// When the runtime stopped the session (ticks, ms), -1 while it runs.
+	int64_t stopped_since_ms = -1;
 
 	// Render target. Recreated when the window size or the mode changes.
 	Size2i render_size = Size2i(0, 0);

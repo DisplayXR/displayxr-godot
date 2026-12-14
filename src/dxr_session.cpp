@@ -343,6 +343,7 @@ bool Session::create_session_d3d12(ID3D12Device *p_device, ID3D12CommandQueue *p
 	xrEnumerateDisplayRenderingModesDXR_ = reinterpret_cast<PFN_xrEnumerateDisplayRenderingModesDXR>(get_function("xrEnumerateDisplayRenderingModesDXR"));
 
 	lost = false;
+	loss_unreported = false;
 	state = XR_SESSION_STATE_UNKNOWN;
 	refresh_modes();
 	log_modes();
@@ -394,6 +395,8 @@ void Session::shutdown() {
 	instance = XR_NULL_HANDLE;
 	system_id = XR_NULL_SYSTEM_ID;
 	gipa = nullptr;
+	lost = false;
+	loss_unreported = false;
 }
 
 void Session::mark_lost(const char *p_why, std::vector<SessionEvent> *r_events) {
@@ -405,6 +408,8 @@ void Session::mark_lost(const char *p_why, std::vector<SessionEvent> *r_events) 
 	log_warn("session lost (", p_why, "); continuing in 2D");
 	if (r_events) {
 		r_events->push_back({ SessionEvent::SESSION_LOST });
+	} else {
+		loss_unreported = true;
 	}
 }
 
@@ -420,6 +425,7 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 			if (XR_SUCCEEDED(result)) {
 				running = true;
 				refresh_modes();
+				r_events.push_back({ SessionEvent::SESSION_STARTED });
 			} else {
 				log_error("xrBeginSession failed: ", xr_str(result));
 			}
@@ -447,6 +453,12 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 }
 
 void Session::poll_events(std::vector<SessionEvent> &r_events) {
+	if (loss_unreported) {
+		// Lost in xrWaitFrame / xrBeginFrame / xrEndFrame, which have no event
+		// list: reported here, before the early return below.
+		loss_unreported = false;
+		r_events.push_back({ SessionEvent::SESSION_LOST });
+	}
 	if (instance == XR_NULL_HANDLE || !xrPollEvent_ || lost) {
 		return;
 	}

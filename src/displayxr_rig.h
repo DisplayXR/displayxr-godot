@@ -58,6 +58,8 @@ private:
 	void push_rig(DisplayXRInterface *p_xr) const;
 
 	bool xr_active = false;
+	// This rig turned on its viewport's XR mode (start()) and turns it off.
+	bool enabled_viewport_xr = false;
 };
 
 class DisplayXRCamera : public DisplayXRRig {

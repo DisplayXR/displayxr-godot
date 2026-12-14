@@ -73,9 +73,10 @@ struct LocatedView {
 	XrFovf fov = { -0.5f, 0.5f, 0.3f, -0.3f };
 };
 
-// Events the interface turns into Godot signals.
+// Events the interface acts on or turns into Godot signals.
 struct SessionEvent {
 	enum Type {
+		SESSION_STARTED, // the session runs (xrBeginSession succeeded)
 		MODE_CHANGED, // value = is 3D
 		MODE_REQUEST_DENIED, // value = requested 3D (-1 none), reason = runtime reason
 		HARDWARE_STATE_CHANGED, // value = hardware 3D
@@ -148,6 +149,7 @@ public:
 private:
 	bool resolve_core_functions();
 	void handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_events);
+	// r_events null (a frame call): the loss is reported by the next poll_events.
 	void mark_lost(const char *p_why, std::vector<SessionEvent> *r_events);
 
 	PFN_xrGetInstanceProcAddr gipa = nullptr;
@@ -158,6 +160,8 @@ private:
 	XrSessionState state = XR_SESSION_STATE_UNKNOWN;
 	bool running = false;
 	bool lost = false;
+	// Lost in a frame call, SESSION_LOST not sent yet.
+	bool loss_unreported = false;
 	bool exit_requested = false;
 
 	uint32_t view_rig_version = 0;

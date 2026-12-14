@@ -18,12 +18,13 @@ namespace dxr {
 
 class Runtime {
 public:
-	~Runtime() { unload(); }
-
 	// Finds the active runtime (XR_RUNTIME_JSON, else the registry's
-	// ActiveRuntime), loads it and resolves xrGetInstanceProcAddr.
+	// ActiveRuntime), loads it and resolves xrGetInstanceProcAddr. Once
+	// loaded, the DLL stays loaded until the process exits, also after a fall
+	// back to 2D: its in-process compositor can leave threads and window
+	// subclasses behind, which an unload would pull the code from under. A
+	// later load() reuses it.
 	bool load();
-	void unload();
 
 	bool is_loaded() const { return get_instance_proc_addr != nullptr; }
 	PFN_xrGetInstanceProcAddr get_proc_addr_func() const { return get_instance_proc_addr; }
@@ -31,6 +32,9 @@ public:
 	const godot::String &get_manifest_path() const { return manifest_path; }
 
 private:
+	// Only for a DLL that could not be used (no OpenXR entry point).
+	void unload();
+
 	godot::String find_manifest() const;
 	godot::String library_from_manifest(const godot::String &p_manifest) const;
 
