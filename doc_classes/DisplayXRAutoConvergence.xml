@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRAutoConvergence" inherits="Node" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Keeps the screen plane of a [DisplayXRCamera] on the subject while the camera moves.
+	</brief_description>
+	<description>
+		Add it as a child of a [DisplayXRCamera]. While DisplayXR runs and the rig is the current camera, it sets the rig's [member DisplayXRCamera.convergence_distance] every frame, and with [member drive_stereo_strength] lowers [member DisplayXRRig.ipd_factor] so the sampled scene stays inside the comfort caps. The authored values are put back when the node leaves the tree or is disabled. While it runs the rig holds the delivered values: settings code should read [method get_authored_ipd_factor] and [method get_authored_convergence_distance].
+		The screen plane goes on the blend of the centre-weighted [member percentile] of nearness (1 / depth) and the dominant depth clump outside the far background, so about a fifth of the frame sits in front of the screen. Cuts are not detected: call [method reset_convergence] after a teleport, a cut or a scene load.
+		Distances are in world units; 0 means infinity, as in [member DisplayXRCamera.convergence_distance].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_authored_convergence_distance" qualifiers="const">
+			<return type="float" />
+			<description>
+				The rig's authored convergence distance: restored when the node stops. A value written into the rig by anyone else while the node runs becomes the authored one.
+			</description>
+		</method>
+		<method name="get_authored_ipd_factor" qualifiers="const">
+			<return type="float" />
+			<description>
+				The rig's authored IPD factor: the ceiling of [method get_stereo_strength], restored when the node stops.
+			</description>
+		</method>
+		<method name="get_behind_cap_percent" qualifiers="const">
+			<return type="float" />
+			<description>
+				[member behind_cap_degrees] as a percentage of the view width, after [member depth_scale].
+			</description>
+		</method>
+		<method name="get_confidence" qualifiers="const">
+			<return type="float" />
+			<description>
+				Confidence of the last estimate (0 to 1).
+			</description>
+		</method>
+		<method name="get_convergence_distance" qualifiers="const">
+			<return type="float" />
+			<description>
+				The convergence distance being delivered to the rig.
+			</description>
+		</method>
+		<method name="get_far_disparity_percent" qualifiers="const">
+			<return type="float" />
+			<description>
+				Estimated disparity of the farthest content (2nd percentile of nearness) at the delivered settings, percent of the view width. Positive behind the screen.
+			</description>
+		</method>
+		<method name="get_front_cap_percent" qualifiers="const">
+			<return type="float" />
+			<description>
+				[member front_cap_degrees] as a percentage of the view width, after [member depth_scale].
+			</description>
+		</method>
+		<method name="get_near_disparity_percent" qualifiers="const">
+			<return type="float" />
+			<description>
+				Estimated disparity of the nearest content (98th percentile of nearness) at the delivered settings, percent of the view width. Negative in front of the screen.
+			</description>
+		</method>
+		<method name="get_source" qualifiers="const">
+			<return type="int" enum="DisplayXRAutoConvergence.Source" />
+			<description>
+				What supplied the last sample.
+			</description>
+		</method>
+		<method name="get_stereo_strength" qualifiers="const">
+			<return type="float" />
+			<description>
+				The IPD factor being delivered: the authored one unless a comfort cap bites.
+			</description>
+		</method>
+		<method name="get_target_convergence_distance" qualifiers="const">
+			<return type="float" />
+			<description>
+				The convergence distance the follower is heading for.
+			</description>
+		</method>
+		<method name="get_total_samples" qualifiers="const">
+			<return type="int" />
+			<description>
+				Samples in the last estimate (masked ones left out).
+			</description>
+		</method>
+		<method name="get_valid_samples" qualifiers="const">
+			<return type="int" />
+			<description>
+				Samples with depth in the last estimate (not sky).
+			</description>
+		</method>
+		<method name="is_driving" qualifiers="const">
+			<return type="bool" />
+			<description>
+				True while the node drives the rig: DisplayXR runs, the rig is the current camera, and a confident sample came in.
+			</description>
+		</method>
+		<method name="is_holding" qualifiers="const">
+			<return type="bool" />
+			<description>
+				True when the last sample was rejected (too little depth, low confidence, no target) and the previous target is held.
+			</description>
+		</method>
+		<method name="reset_convergence">
+			<return type="void" />
+			<description>
+				Follows the next sample fast (a ramp of a few frames, not a one-frame snap) and takes it as soon as possible. Call it after a camera teleport, a cut or a scene load.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="behind_cap_degrees" type="float" setter="set_behind_cap_degrees" getter="get_behind_cap_degrees" default="1.2">
+			Largest disparity allowed behind the screen, in degrees seen from the display's nominal viewing distance.
+		</member>
+		<member name="blend" type="float" setter="set_blend" getter="get_blend" default="0.5">
+			Screen plane = blend x percentile + (1 - blend) x dominant depth clump.
+		</member>
+		<member name="collision_mask" type="int" setter="set_collision_mask" getter="get_collision_mask" default="4294967295">
+			Physics layers the rays hit. Leave out a first-person weapon or hands.
+		</member>
+		<member name="dead_band" type="float" setter="set_dead_band" getter="get_dead_band" default="0.02">
+			Changes of the target smaller than this fraction of the comfort budget are ignored.
+		</member>
+		<member name="depth_scale" type="float" setter="set_depth_scale" getter="get_depth_scale" default="1.0">
+			User depth preference: scales both comfort caps.
+		</member>
+		<member name="drive_stereo_strength" type="bool" setter="set_drive_stereo_strength" getter="get_drive_stereo_strength" default="true">
+			Also lower the rig's IPD factor when the nearest or farthest content would exceed the comfort caps: at once when a cap is reached, back up only gradually. Never above the authored value.
+		</member>
+		<member name="front_cap_degrees" type="float" setter="set_front_cap_degrees" getter="get_front_cap_degrees" default="0.6">
+			Largest disparity allowed in front of the screen, in degrees seen from the display's nominal viewing distance.
+		</member>
+		<member name="ignore_nearer_than" type="float" setter="set_ignore_nearer_than" getter="get_ignore_nearer_than" default="0.0">
+			Samples nearer than this are left out (a first-person weapon, hands). 0 = off.
+		</member>
+		<member name="max_convergence_distance" type="float" setter="set_max_convergence_distance" getter="get_max_convergence_distance" default="100.0">
+			Farthest the screen plane may go.
+		</member>
+		<member name="min_convergence_distance" type="float" setter="set_min_convergence_distance" getter="get_min_convergence_distance" default="0.3">
+			Nearest the screen plane may come to the camera.
+		</member>
+		<member name="mode" type="int" setter="set_mode" getter="get_mode" enum="DisplayXRAutoConvergence.Mode" default="0">
+			Where the depth samples come from.
+		</member>
+		<member name="percentile" type="float" setter="set_percentile" getter="get_percentile" default="80.0">
+			Centre-weighted percentile of nearness the screen plane tracks: 80 puts about a fifth of the frame in front of the screen.
+		</member>
+		<member name="ray_columns" type="int" setter="set_ray_columns" getter="get_ray_columns" default="9">
+			Rays across the view.
+		</member>
+		<member name="ray_rows" type="int" setter="set_ray_rows" getter="get_ray_rows" default="7">
+			Rays down the view.
+		</member>
+		<member name="raycast_max_distance" type="float" setter="set_raycast_max_distance" getter="get_raycast_max_distance" default="1000.0">
+			Ray length. A ray that hits nothing counts as sky.
+		</member>
+		<member name="sample_period" type="float" setter="set_sample_period" getter="get_sample_period" default="0.15">
+			Seconds between samples (real time). The follower is far slower than that.
+		</member>
+		<member name="target" type="NodePath" setter="set_target" getter="get_target" default="NodePath(&quot;&quot;)">
+			[constant MODE_TARGET]: the [Node3D] to converge on. With visible geometry under it, the bounds are used: the centre goes on the screen and the near and far faces size the stereo strength.
+		</member>
+		<member name="time_constant" type="float" setter="set_time_constant" getter="get_time_constant" default="1.2">
+			Time constant of the follower. 1.0 to 1.5 s reads as a slow drift.
+		</member>
+	</members>
+	<constants>
+		<constant name="MODE_AUTO" value="0" enum="Mode">
+			Scene depth where available, else physics rays. Godot has no depth source yet, so it casts rays.
+		</constant>
+		<constant name="MODE_DEPTH" value="1" enum="Mode">
+			The depth buffer. Not available in Godot yet: casts physics rays, with a warning.
+		</constant>
+		<constant name="MODE_RAYCAST" value="2" enum="Mode">
+			Physics rays through a grid over the rig's stereo view. Only geometry with collision shapes is seen; a miss is sky.
+		</constant>
+		<constant name="MODE_TARGET" value="3" enum="Mode">
+			Converge on [member target].
+		</constant>
+		<constant name="SOURCE_NONE" value="0" enum="Source">
+			No sample yet.
+		</constant>
+		<constant name="SOURCE_DEPTH" value="1" enum="Source">
+			The depth buffer (not reported in Godot yet).
+		</constant>
+		<constant name="SOURCE_RAYCAST" value="2" enum="Source">
+			Physics rays.
+		</constant>
+		<constant name="SOURCE_TARGET" value="3" enum="Source">
+			The target node.
+		</constant>
+	</constants>
+</class>

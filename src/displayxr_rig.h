@@ -82,6 +82,8 @@ public:
 	bool is_stereo_position_behind(const Vector3 &p_world_point, Eye p_eye = EYE_CENTER) const;
 	// The eye's pose in the world (identity basis: views look down -Z).
 	Transform3D get_eye_transform(Eye p_eye = EYE_CENTER) const;
+	// The size of the space those screen points are in (C++ only).
+	Vector2 get_screen_size() const;
 
 protected:
 	static void _bind_methods();
@@ -128,7 +130,6 @@ private:
 	// while this rig renders them, else the plain camera's.
 	bool get_frustum(Eye p_eye, dxr::EyeFrustum &r_frustum) const;
 	Transform3D get_eye_world_transform(const dxr::EyeFrustum &p_frustum) const;
-	Vector2 get_viewport_size() const;
 
 	// Stereo object picking: replaces the viewport's physics object picking
 	// while this rig is current and the viewport had it on.

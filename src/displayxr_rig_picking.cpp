@@ -71,7 +71,7 @@ T *get_instance(ObjectID p_id) {
 // Screen <-> world
 // ---------------------------------------------------------------------------
 
-Vector2 DisplayXRRig::get_viewport_size() const {
+Vector2 DisplayXRRig::get_screen_size() const {
 	// The space input events come in. While XR renders a window, Godot sizes
 	// its viewport to the render target (half the window in 3D) without a
 	// stretch, so the mouse stays in window pixels: the views span the window.
@@ -88,7 +88,7 @@ Vector2 DisplayXRRig::get_viewport_size() const {
 }
 
 bool DisplayXRRig::get_frustum(Eye p_eye, dxr::EyeFrustum &r_frustum) const {
-	const Vector2 size = get_viewport_size();
+	const Vector2 size = get_screen_size();
 	if (size.x <= 0.0f || size.y <= 0.0f) {
 		return false;
 	}
@@ -130,7 +130,7 @@ Vector3 DisplayXRRig::project_stereo_ray_origin(const Vector2 &p_screen_point, E
 Vector3 DisplayXRRig::project_stereo_ray_normal(const Vector2 &p_screen_point, Eye p_eye) const {
 	dxr::EyeFrustum frustum;
 	ERR_FAIL_COND_V_MSG(!get_frustum(p_eye, frustum), Vector3(0, 0, -1), "The rig is not inside the scene tree.");
-	const Vector2 size = get_viewport_size();
+	const Vector2 size = get_screen_size();
 	const Vector3 direction = dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y));
 	return get_eye_world_transform(frustum).basis.xform(direction).normalized();
 }
@@ -138,7 +138,7 @@ Vector3 DisplayXRRig::project_stereo_ray_normal(const Vector2 &p_screen_point, E
 Vector3 DisplayXRRig::project_stereo_position(const Vector2 &p_screen_point, float p_z_depth, Eye p_eye) const {
 	dxr::EyeFrustum frustum;
 	ERR_FAIL_COND_V_MSG(!get_frustum(p_eye, frustum), Vector3(), "The rig is not inside the scene tree.");
-	const Vector2 size = get_viewport_size();
+	const Vector2 size = get_screen_size();
 	// The direction has z = -1: scaled by the depth, a point on the plane at
 	// that distance in front of the eye.
 	const Vector3 direction = dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y));
@@ -153,7 +153,7 @@ Vector2 DisplayXRRig::unproject_stereo_position(const Vector3 &p_world_point, Ey
 	if (!dxr::frustum_project(frustum, eye_space, uv)) {
 		return Vector2(); // at or behind the eye: see is_stereo_position_behind()
 	}
-	return uv * get_viewport_size();
+	return uv * get_screen_size();
 }
 
 bool DisplayXRRig::is_stereo_position_behind(const Vector3 &p_world_point, Eye p_eye) const {
@@ -264,7 +264,7 @@ void DisplayXRRig::process_picking() {
 	}
 	if (!has_mouse_event && !viewport->gui_get_hovered_control()) {
 		const Vector2 mouse = viewport->get_mouse_position();
-		if (Rect2(Vector2(), get_viewport_size()).has_point(mouse)) {
+		if (Rect2(Vector2(), get_screen_size()).has_point(mouse)) {
 			PickHit hit;
 			CollisionObject3D *object = pick(mouse, hit) ? get_instance<CollisionObject3D>(hit.object) : nullptr;
 			if (object && !object->can_process()) {
@@ -332,7 +332,7 @@ bool DisplayXRRig::pick(const Vector2 &p_screen_point, PickHit &r_hit) {
 	if (!space) {
 		return false;
 	}
-	const Vector2 size = get_viewport_size();
+	const Vector2 size = get_screen_size();
 	const Transform3D eye = get_eye_world_transform(frustum);
 	const Vector3 direction = eye.basis.xform(dxr::frustum_direction(frustum, Vector2(p_screen_point.x / size.x, p_screen_point.y / size.y))).normalized();
 	ray_query->set_from(eye.origin);

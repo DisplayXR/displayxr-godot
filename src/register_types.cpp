@@ -1,6 +1,7 @@
 // Copyright 2026, The DisplayXR Project
 // SPDX-License-Identifier: Apache-2.0
 
+#include "displayxr_auto_convergence.h"
 #include "displayxr_interface.h"
 #include "displayxr_openxr.h"
 #include "displayxr_rig.h"
@@ -66,6 +67,7 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 			GDREGISTER_ABSTRACT_CLASS(DisplayXRRig);
 			GDREGISTER_CLASS(DisplayXRCamera);
 			GDREGISTER_CLASS(DisplayXRDisplay);
+			GDREGISTER_CLASS(DisplayXRAutoConvergence);
 			GDREGISTER_INTERNAL_CLASS(DisplayXRPickInput);
 			GDREGISTER_CLASS(DisplayXRWindowUI);
 			DisplayXRInterface::register_project_settings();
