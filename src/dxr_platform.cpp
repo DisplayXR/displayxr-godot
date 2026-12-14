@@ -103,7 +103,7 @@ std::string command_line_value(const char *p_option) {
 	const std::vector<std::string> args = process_arguments();
 	std::string value;
 	for (size_t i = 0; i + 1 < args.size(); i++) {
-		if (args[i] == "--") {
+		if (args[i] == "--" || args[i] == "++") {
 			break; // the game's own arguments follow
 		}
 		if (args[i] == p_option) {
@@ -111,6 +111,19 @@ std::string command_line_value(const char *p_option) {
 		}
 	}
 	return value;
+}
+
+bool command_line_has(const char *p_option) {
+	const std::vector<std::string> args = process_arguments();
+	for (size_t i = 0; i < args.size(); i++) {
+		if (args[i] == "--" || args[i] == "++") {
+			break;
+		}
+		if (args[i] == p_option) {
+			return true;
+		}
+	}
+	return false;
 }
 
 int xr_mode_argument() {

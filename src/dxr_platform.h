@@ -19,6 +19,10 @@ namespace dxr {
 // they are read from the process here.
 std::string command_line_value(const char *p_option);
 
+// The option p_option is on the process command line (before the game's own
+// arguments).
+bool command_line_has(const char *p_option);
+
 // Godot's --xr-mode argument: 1 = on, 0 = off, -1 = not given (or "default").
 int xr_mode_argument();
 

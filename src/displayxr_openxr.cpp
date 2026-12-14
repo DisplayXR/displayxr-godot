@@ -121,9 +121,24 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	if (ext_window_binding) {
+#if defined(__APPLE__)
+		// The editor's Game tab on macOS starts the game with --embedded: the
+		// game draws into a layer the editor shows, with no window of its own.
+		const bool has_window = !dxr::command_line_has("--embedded");
+		if (!has_window) {
+			dxr::log_warn("the editor's Game tab on macOS gives the game no window, so the runtime opens its own window. ",
+					"To see 3D in the game window, pick \"Run the game in a floating window without the toolbar\" in the Game tab.");
+		}
+#else
+		const bool has_window = true;
+#endif
 		// The runtime presents into a child of the game window, as on the
 		// D3D12 path: Godot keeps presenting its own swapchain to the window.
-		if (overlay.create_in_game_window()) {
+		if (has_window && overlay.create_in_game_window()) {
+			// Shown in _on_session_created. If xrCreateSession fails, Godot
+			// calls no wrapper hook and carries on in 2D, and the game's own
+			// image must show.
+			overlay.hide();
 			window_binding = {};
 #if defined(_WIN32)
 			window_binding.type = XR_TYPE_WIN32_WINDOW_BINDING_CREATE_INFO_DXR;
@@ -141,7 +156,9 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 			window_binding.next = p_next_pointer;
 			return as_handle(&window_binding);
 		}
-		dxr::log_warn("could not make the child window; the runtime opens its own window.");
+		if (has_window) {
+			dxr::log_warn("could not make the child window; the runtime opens its own window.");
+		}
 	}
 #endif
 	return as_handle(p_next_pointer);

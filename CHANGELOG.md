@@ -101,8 +101,9 @@ First version.
 - macOS (Godot's OpenXR module, Metal or Vulkan): the runtime presents into
   a view over Godot's content view with `XR_DXR_cocoa_window_binding`; input
   goes to Godot. Window UI layers work on Metal. The game window moves to the
-  3D display as on Windows. The library is a universal `.framework` for macOS
-  11 or later, built in CI.
+  3D display as on Windows. In the editor's Game tab the game has no window
+  of its own (`--embedded`), so the runtime shows it in a separate window.
+  The library is a universal `.framework` for macOS 11 or later, built in CI.
 - Android exports with *XR Mode* OpenXR get the Khronos OpenXR loader and the
   manifest queries that let the game reach the DisplayXR runtime, run on the
   runtime's service (`com.displayxr.force_ipc`), and get the DisplayXR client

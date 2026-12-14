@@ -43,7 +43,8 @@ public:
 
 	// Shows the child window while a session presents into it, and hides it
 	// otherwise, so the game's own image shows when no session runs. A child
-	// window is made shown on Windows and macOS, hidden on X11.
+	// window is made shown on Windows and macOS, hidden on X11; the OpenXR
+	// module path hides it until the session exists.
 	void show();
 	void hide();
 

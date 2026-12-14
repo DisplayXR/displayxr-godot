@@ -794,7 +794,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - No 3D preview in the editor's 3D viewport (the gizmos show the rig). Run
   the project to see 3D; a game run from the editor shows 3D in the editor's
   Game tab while that tab is on the 3D display (the window is not moved
-  there).
+  there). On macOS the runtime shows that game in a window of its own; run it
+  in a floating window without the toolbar (the Game tab's toolbar) to see it
+  in the game window.
 - The manifest is written for Windows exports only.
 - Godot's separate render thread mode is not supported: with it (the project
   setting or `--render-thread separate`) DisplayXR does not start and the game

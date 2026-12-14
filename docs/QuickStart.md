@@ -55,7 +55,9 @@ A game run from the editor shows inside the editor's **Game** tab when that
 tab embeds the game: it shows 3D while the tab is on the 3D display, and the
 window is not moved. To run the game in its own window, pick the Game tab's
 toolbar button *Run the game in a floating window without the toolbar on the
-next run*.
+next run*. On macOS the embedded game has no window of its own, so the
+runtime shows the 3D image in a separate window; use the same button to see
+it in the game window.
 
 ## 6. Add UI
 

@@ -345,7 +345,9 @@ nothing; the origin-only struct is used only from an older runtime, where
 (0, 0) can also mean unknown. A rect the runtime did not confirm as a 3D
 panel moves nothing either. A game run from the editor sits in the
 editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
-3D while that tab is on the 3D display. On X11 Godot's screen positions are
+3D while that tab is on the 3D display. On macOS the Game tab also passes
+`--embedded`: the game draws into a layer the editor shows and has no window,
+so no view is bound and the runtime opens its own window. On X11 Godot's screen positions are
 the desktop's physical pixels, so the screen is found by Godot's own screen
 rects; under Wayland a window cannot place itself, and the plugin only says so.
 On macOS the runtime's rect is in CoreGraphics points from the main display's
@@ -469,7 +471,8 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
   game's manifest must then be able to see.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
-  tab is on the 3D display.)
+  tab is on the 3D display; on macOS the runtime shows it in a window of its
+  own.)
 - On the OpenXR module path, Godot's hand joints are located without the rig
   (Godot offers no hook on `XrHandJointsLocateInfoEXT`), so they are not in the
   rig frame; controller poses are.

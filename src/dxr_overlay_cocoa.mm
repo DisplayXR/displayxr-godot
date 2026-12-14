@@ -46,9 +46,10 @@ namespace {
 // main or key window. At session creation it is usually Godot's only window.
 NSWindow *find_godot_window() {
 	NSApplication *app = [NSApplication sharedApplication];
+	Class godot_view = NSClassFromString(@"GodotContentView"); // nil matches nothing
 	for (NSWindow *candidate in [app windows]) {
 		NSView *content = [candidate contentView];
-		if (content && [NSStringFromClass([content class]) isEqualToString:@"GodotContentView"]) {
+		if (content && godot_view && [content isKindOfClass:godot_view]) {
 			return candidate;
 		}
 	}
@@ -78,7 +79,6 @@ bool OverlayWindow::create(void *p_parent) {
 		[view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
 		[content addSubview:view positioned:NSWindowAbove relativeTo:nil];
 		window = (uintptr_t)(__bridge void *)view; // the alloc's reference, released in destroy()
-		parent = (uintptr_t)(__bridge void *)game;
 		const NSRect pixels = [view convertRectToBacking:[view bounds]];
 		log_info("overlay view ", (int64_t)pixels.size.width, "x", (int64_t)pixels.size.height, " in the game window.");
 	}
@@ -121,12 +121,14 @@ void OverlayWindow::destroy() {
 void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
 	r_width = 0;
 	r_height = 0;
-	if (!window || !parent) {
+	if (!window) {
 		return;
 	}
-	NSWindow *game = (__bridge NSWindow *)(void *)parent;
+	// The window is asked from the view (not kept): it is nil once the view
+	// is out of the window.
 	NSView *view = (__bridge NSView *)(void *)window;
-	if ([game isMiniaturized] || ![view superview]) {
+	NSWindow *game = [view window];
+	if (!game || [game isMiniaturized]) {
 		return;
 	}
 	const NSRect pixels = [view convertRectToBacking:[view bounds]];
