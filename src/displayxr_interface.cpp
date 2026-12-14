@@ -35,6 +35,7 @@ const char *SETTING_MOVE_TO_DISPLAY = "displayxr/window/move_to_display";
 const char *SETTING_FULLSCREEN = "displayxr/window/fullscreen_on_display";
 const char *SETTING_DISABLE_VSYNC = "displayxr/rendering/disable_vsync";
 const char *SETTING_MODE_SWITCH_SECONDS = "displayxr/rendering/mode_switch_seconds";
+const char *SETTING_KEEP_2D_SIZE = "displayxr/rendering/keep_2d_size";
 // The Unity plugin's and the DisplayXR test apps' ramp.
 constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
 
@@ -126,6 +127,7 @@ void DisplayXRInterface::register_project_settings() {
 	dxr::add_setting(SETTING_DISABLE_VSYNC, true);
 	dxr::add_setting(SETTING_PER_MONITOR_DPI, true);
 	dxr::add_setting(SETTING_MODE_SWITCH_SECONDS, DEFAULT_MODE_SWITCH_SECONDS, PROPERTY_HINT_RANGE, "0,2,0.01,suffix:s");
+	dxr::add_setting(SETTING_KEEP_2D_SIZE, true);
 	DisplayXRFeatures::register_project_settings();
 }
 
@@ -191,6 +193,7 @@ bool DisplayXRInterface::_initialize() {
 	if (!check_renderer()) {
 		return false;
 	}
+	keep_2d_size = get_setting_bool(SETTING_KEEP_2D_SIZE, true);
 
 	rd = RenderingServer::get_singleton()->get_rendering_device();
 	d3d_device = (ID3D12Device *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0);
@@ -337,6 +340,7 @@ void DisplayXRInterface::_uninitialize() {
 
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
+	update_root_3d_scale(false);
 	features.detach(initialized);
 	if (openxr_module) {
 		// Godot's session goes on without DisplayXR: the wrapper stops
@@ -378,6 +382,8 @@ void DisplayXRInterface::teardown() {
 	d3d_device = nullptr;
 	d3d_queue = nullptr;
 	render_size = Size2i(0, 0);
+	render_scale_3d = 1.0f;
+	render_exact_3d = false;
 	failed_size = Size2i(0, 0);
 	failed_views = 0;
 	frame_views.clear();
@@ -486,16 +492,30 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	}
 
 	// A 2x1 3D mode renders each eye at half width and half height; a 2D mode
-	// renders view 0 alone, at the window size. A display zone keeps this size:
-	// the main viewport's 2D units are the render target's (Godot sizes it to
-	// it), and without a render region (XRInterfaceExtension has none) a
-	// zone-sized target would rescale every Control while the zone is on. The
-	// zone's views are framed to the zone and the runtime scales them into it.
+	// renders view 0 alone, at the window size. Godot sizes the main
+	// viewport, and so its 2D units, to the render target, and
+	// XRInterfaceExtension has no render region. With keep_2d_size the target
+	// stays at the window size in every mode and the 3D scene renders at the
+	// view size through the root's 3D resolution scale (Godot scales it up
+	// into the target, the runtime down into the view), so Controls keep
+	// their size. Without it the target is the view size. A display zone
+	// keeps the size either way: the zone's views are framed to the zone and
+	// the runtime scales them into it.
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
-	const Size2i size(layout.width, layout.height);
+	Size2i size(layout.width, layout.height);
+	float scale_3d = 1.0f;
+	bool exact_3d = false;
+	if (keep_2d_size) {
+		scale_3d = std::clamp(std::max((float)layout.width / (float)window_w, (float)layout.height / (float)window_h), MIN_SCALE_3D, 1.0f);
+		// The window a whole multiple of the view on both axes.
+		exact_3d = window_w % layout.width == 0 && window_h % layout.height == 0 && window_w / layout.width == window_h / layout.height;
+		size = Size2i(window_w, window_h);
+	}
 	const uint32_t views_wanted = layout.views;
 
 	if (size == render_size && views_wanted == view_count && swapchain.is_valid()) {
+		render_scale_3d = scale_3d;
+		render_exact_3d = exact_3d;
 		wanted_frames = 0;
 		return;
 	}
@@ -512,6 +532,8 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 		return; // refused before; tried again when the wanted size changes
 	}
 	if (recreate_swapchain((uint32_t)size.x, (uint32_t)size.y, views_wanted)) {
+		render_scale_3d = scale_3d;
+		render_exact_3d = exact_3d;
 		failed_size = Size2i(0, 0);
 		failed_views = 0;
 	} else {
@@ -685,6 +707,53 @@ void DisplayXRInterface::update_root_canvas(bool p_active) {
 	}
 }
 
+void DisplayXRInterface::update_root_3d_scale(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	const float current = root->get_scaling_3d_scale();
+	const Viewport::Scaling3DMode current_mode = root->get_scaling_3d_mode();
+	if (p_active && keep_2d_size && !openxr_module) {
+		if (!scale_3d_set) {
+			scale_3d_base = current;
+			scale_3d_mode_base = current_mode;
+			scale_3d_set = true;
+		} else {
+			// A value the game set meanwhile is its own.
+			if (current != scale_3d_applied) {
+				scale_3d_base = current;
+			}
+			if (current_mode != scale_3d_mode_applied) {
+				scale_3d_mode_base = current_mode;
+			}
+		}
+		const float wanted = std::clamp(scale_3d_base * render_scale_3d, MIN_SCALE_3D, MAX_SCALE_3D);
+		// Godot's default bilinear scaling, by a whole factor: nearest instead.
+		// The runtime scales the target back down to the view, which then gets
+		// the rendered pixels unchanged; bilinear both ways would soften them.
+		const bool nearest = render_exact_3d && render_scale_3d < 1.0f && scale_3d_base == 1.0f && scale_3d_mode_base == Viewport::SCALING_3D_MODE_BILINEAR;
+		const Viewport::Scaling3DMode wanted_mode = nearest ? Viewport::SCALING_3D_MODE_NEAREST : scale_3d_mode_base;
+		if (wanted_mode != current_mode) {
+			root->set_scaling_3d_mode(wanted_mode);
+		}
+		if (wanted != current) {
+			root->set_scaling_3d_scale(wanted);
+		}
+		scale_3d_applied = wanted;
+		scale_3d_mode_applied = wanted_mode;
+	} else if (scale_3d_set) {
+		scale_3d_set = false;
+		if (current_mode == scale_3d_mode_applied) {
+			root->set_scaling_3d_mode(scale_3d_mode_base);
+		}
+		if (current == scale_3d_applied) {
+			root->set_scaling_3d_scale(scale_3d_base);
+		}
+	}
+}
+
 void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
@@ -719,8 +788,10 @@ void DisplayXRInterface::_process() {
 			}
 		}
 	}
-	// After the render target: input and Controls use this frame's size.
+	// After the render target: input and Controls use this frame's size, and
+	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
+	update_root_3d_scale(true);
 	// A teardown above (session lost or stopped) is deferred, so this still
 	// runs on a valid interface. The runtime's event and the located views
 	// agree on the tracking state; whichever comes first signals it.

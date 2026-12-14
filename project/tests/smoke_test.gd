@@ -27,6 +27,7 @@ var pick_point := Vector2()
 var ran_when_running := false
 var pick_clicks := 0
 var click_frame := -1
+var first_visible := Vector2()
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRDisplay
@@ -215,6 +216,13 @@ func _process(_delta: float) -> void:
 	var expected_views := 2 if (is_3d or path == "openxr_module") else 1
 	if views != expected_views:
 		failures.append("frame %d: %s mode with %d view(s)" % [frame, "3D" if is_3d else "2D", views])
+	# The main viewport's 2D units stay the same in 2D and 3D (the swapchain's
+	# on the OpenXR module, the window's with keep_2d_size on the own session).
+	var visible := get_viewport().get_visible_rect().size
+	if first_visible == Vector2():
+		first_visible = visible
+	elif visible != first_visible and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
+		failures.append("frame %d: the main viewport is %s in %s mode, %s before" % [frame, visible, "3D" if is_3d else "2D", first_visible])
 
 	if switches == 0:
 		check_once()

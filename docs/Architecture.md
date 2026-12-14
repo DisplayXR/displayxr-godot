@@ -129,11 +129,23 @@ multiview target, and the one single-view case (the own session in 2D)
 renders at the window size, a scale of 1.
 
 The render target is the swapchain on the OpenXR module path, one size for
-the session (the render region changes inside it). On the own session it is
-the mode's view size: XRInterfaceExtension has no render region in 4.8, so
-the target itself is resized, and fixed-size Controls change size with the
-mode. A display zone keeps the window's render size there (the runtime scales
-the zone's views into the zone), so turning a zone on does not rescale the UI.
+the session (the render region changes inside it). XRInterfaceExtension has
+no render region in 4.8, so on the own session `keep_2d_size` (on by default)
+keeps the target at the window size in every mode and renders the 3D scene
+at the mode's view size through the root's 3D resolution scale instead
+(`update_root_3d_scale`: the game's own scale times view / target; the game's
+values come back in 2D and at teardown, and a value the game sets meanwhile
+becomes its own). Godot scales the 3D image up into the target and the
+runtime scales the target down into the view. For a whole factor (2x on a
+two-view side-by-side display) and Godot's default bilinear mode, the plugin
+sets nearest scaling: each rendered pixel becomes a 2x2 block, which the
+runtime's bilinear downscale at the view's pixel centres returns unchanged,
+so the views match a view-sized target pixel for pixel (checked with atlas
+captures on the simulated display) for the cost of one upscale pass. With
+the setting off the target is the view size and fixed-size Controls change
+size with the mode. A display zone keeps the window's render size either way
+(the runtime scales the zone's views into the zone), so turning a zone on
+does not rescale the UI.
 Rects that must stay put on the screen are not kept in these units: the
 zone's rect is in window pixels and `DisplayXRLocal2D.rect` in fractions of
 the window, and both are turned into the current units each frame.
@@ -409,8 +421,6 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
   display-plane fallback as in the Unreal plugin).
 - More than one display zone (each needs its own projection layer, so its own
   viewport and rig), and the depth cursor's scene-depth source.
-- One 2D size on the own session across display modes (needs a render region
-  on XRInterfaceExtension).
 - The app manifest for Linux exports, and registering the app with the shell
   at install time.
 - Godot's separate render thread mode (DisplayXR refuses to start and the game

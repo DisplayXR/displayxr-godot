@@ -31,6 +31,7 @@
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/xr_interface_extension.hpp>
 #include <godot_cpp/classes/xr_positional_tracker.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -214,6 +215,12 @@ private:
 	// them into the viewport's 2D units, which Controls, DisplayXRWindowUI
 	// and the rig's screen points use. Put back when XR stops.
 	void update_root_canvas(bool p_active);
+	// With keep_2d_size on the own session: the root viewport's 3D
+	// resolution scale is the game's own times the mode's view size over the
+	// render target, with nearest scaling for a whole factor from Godot's
+	// default. A value the game sets meanwhile becomes its own; the game's
+	// values are put back when XR stops.
+	void update_root_3d_scale(bool p_active);
 	String default_atlas_prefix() const;
 	// What the script API reads: the plugin's own session and views, or the
 	// ones the OpenXR wrapper follows.
@@ -272,6 +279,19 @@ private:
 
 	// Render target. Recreated when the window size or the mode changes.
 	Size2i render_size = Size2i(0, 0);
+	// displayxr/rendering/keep_2d_size: the target keeps the window size and
+	// the 3D scene renders at the view size, render_scale_3d of it.
+	bool keep_2d_size = true;
+	float render_scale_3d = 1.0f;
+	bool render_exact_3d = false; // the target is a whole multiple of the view
+	bool scale_3d_set = false;
+	float scale_3d_base = 1.0f; // the game's own Viewport.scaling_3d_scale
+	float scale_3d_applied = 1.0f; // the scale last set by the plugin
+	Viewport::Scaling3DMode scale_3d_mode_base = Viewport::SCALING_3D_MODE_BILINEAR;
+	Viewport::Scaling3DMode scale_3d_mode_applied = Viewport::SCALING_3D_MODE_BILINEAR;
+	// Viewport.scaling_3d_scale's range.
+	static constexpr float MIN_SCALE_3D = 0.1f;
+	static constexpr float MAX_SCALE_3D = 2.0f;
 	uint32_t view_count = 2;
 	Size2i wanted_size = Size2i(0, 0);
 	uint32_t wanted_views = 2;

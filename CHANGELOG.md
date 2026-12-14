@@ -80,3 +80,8 @@ First version.
 - While XR renders the window, the root's canvas transform maps the mouse to
   the main viewport's 2D units (the render target's), so `DisplayXRWindowUI`
   Controls take clicks in 3D and the rig's screen points match the mouse.
+- Own session: the main viewport keeps the window's size in every display
+  mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
+  their size across 2D/3D switches. 3D modes render the 3D scene at the view
+  size through the root's 3D resolution scale, with nearest scaling for a
+  whole factor so the views get the rendered pixels unchanged.

@@ -279,12 +279,20 @@ DisplayXR stops.
   keeps one size for the session, so the 2D units stay put across a 2D/3D
   switch. Godot renders only a region of it per view: the view size of the
   display mode, or of the display zone (`get_display_info().render_size`).
-- On the plugin's own session it is the view size of the display mode: the
-  window in 2D, half of it in 3D on a display with two views side by side.
-  Controls with a fixed size then show larger in 3D than in 2D, and change
-  size at each switch. Anchor them, or scale them from the viewport's size.
-  A display zone does not change it: the runtime scales the views into the
-  zone.
+- On the plugin's own session it is the window's size in every display
+  mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
+  their size when the display switches between 2D and 3D. In 3D the 3D scene
+  renders at the view size of the mode through the root viewport's 3D
+  resolution scale (`Viewport.scaling_3d_scale`, multiplied with the game's
+  own), and Godot scales it up into the render target. When the window is a
+  whole multiple of the view (half of it on a display with two views side by
+  side), Godot's default bilinear scaling is swapped for nearest: the runtime
+  scales the target back down to the view, so the views get the rendered
+  pixels unchanged. The game's own scale and mode come back in 2D and when
+  DisplayXR stops. With the setting off the render target is the view size,
+  and fixed-size Controls show larger in 3D than in 2D and change size at
+  each switch. A display zone does not change the render target: the runtime
+  scales the views into the zone.
 
 The zone's rect is in window pixels and a `DisplayXRLocal2D` rect in
 fractions of the window, so both stay put on the screen when the units
@@ -379,7 +387,7 @@ func _ready() -> void:
 | `eye_tracking_modes` | `PackedStringArray`: `"managed"`, `"manual"`, or empty if the display has no eye tracking. |
 | `default_eye_tracking_mode` | The mode the display starts in (only with eye tracking). |
 | `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime. |
-| `render_size`, `view_count` | What Godot renders now (per view). |
+| `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `get_viewport().scaling_3d_scale`. |
 | `path` | `"openxr_module"` or `"d3d12_direct"`. |
 
 | Signal | When |
@@ -623,6 +631,7 @@ the icons of the apps it lists open.
 | `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
+| `displayxr/rendering/keep_2d_size` | on | On the plugin's own session, keep the main viewport at the window size in every display mode, so Controls keep their size (see [2D units](#2d-units)). |
 | `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
 | `displayxr/input/controllers` | on | Controllers and the stylus on the plugin's own session. |
 | `displayxr/cursor_depth/enabled` | off | Start with the [depth-aware cursor](#depth-aware-cursor) on. |
@@ -709,10 +718,6 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   app taking the display), the game continues in 2D. Call `start()` on the
   rig to start it again, for example when the window gets the focus back
   (`NOTIFICATION_APPLICATION_FOCUS_IN`).
-- On the plugin's own session the main viewport's 2D units follow the render
-  size, so fixed-size Controls change size with the display mode (see
-  [2D units](#2d-units)). Godot 4.8 gives an extension's XR interface no
-  render region, which would keep one size.
 - One display zone (one XR viewport). The depth cursor has no scene-depth
   source (Unity's Depth): Godot offers no stall-free depth readback to an
   extension; use Measured, Physics or your own hit point.

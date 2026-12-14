@@ -79,7 +79,7 @@
 				- [code]eye_tracking_modes[/code] ([PackedStringArray]): [code]"managed"[/code], [code]"manual"[/code], or empty if the display has no eye tracking.
 				- [code]default_eye_tracking_mode[/code] ([String]): the mode the display starts in. Only with eye tracking.
 				- [code]can_capture_atlas[/code] ([bool]): [method capture_atlas] works with this runtime.
-				- [code]render_size[/code] ([Vector2i]) and [code]view_count[/code] ([int]): the size of each view Godot renders now, and how many views.
+				- [code]render_size[/code] ([Vector2i]) and [code]view_count[/code] ([int]): the size of the render target Godot draws each view into now, and how many views. On the plugin's own session with [code]displayxr/rendering/keep_2d_size[/code] on, the 3D scene renders at [code]render_size[/code] times the root viewport's [member Viewport.scaling_3d_scale].
 				- [code]path[/code] ([String]): [code]"openxr_module"[/code] on Godot's OpenXR module, [code]"d3d12_direct"[/code] on the plugin's own session.
 			</description>
 		</method>
