@@ -98,5 +98,5 @@ func _on_display_mode_request_denied(requested_3d: bool, reason: DisplayXRInterf
 	print("DisplayXR sample: ", "3D" if requested_3d else "2D", " request denied (reason ", reason, ")")
 
 
-func _on_eye_tracking_changed(is_tracking: bool) -> void:
+func _on_eye_tracking_changed(is_tracking: bool, _mode: DisplayXRInterface.EyeTrackingMode) -> void:
 	print("DisplayXR sample: eye tracking ", "on" if is_tracking else "off")

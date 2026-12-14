@@ -76,6 +76,7 @@ void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_singleton"), &DisplayXRInterface::get_singleton_ref);
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("is_runtime_available"), &DisplayXRInterface::is_runtime_available);
 	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
+	ClassDB::bind_method(D_METHOD("call_when_running", "callable"), &DisplayXRInterface::call_when_running);
 	ClassDB::bind_method(D_METHOD("is_display_3d"), &DisplayXRInterface::is_display_3d);
 	ClassDB::bind_method(D_METHOD("request_display_mode", "mode_3d"), &DisplayXRInterface::request_display_mode);
 	ClassDB::bind_method(D_METHOD("is_mode_switching"), &DisplayXRInterface::is_mode_switching);
@@ -101,7 +102,8 @@ void DisplayXRInterface::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("display_mode_request_denied", PropertyInfo(Variant::BOOL, "requested_3d"),
 			PropertyInfo(Variant::INT, "reason", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_CLASS_IS_ENUM, "DisplayXRInterface.ModeRequestDenial")));
 	ADD_SIGNAL(MethodInfo("hardware_display_state_changed", PropertyInfo(Variant::BOOL, "is_3d")));
-	ADD_SIGNAL(MethodInfo("eye_tracking_changed", PropertyInfo(Variant::BOOL, "is_tracking")));
+	ADD_SIGNAL(MethodInfo("eye_tracking_changed", PropertyInfo(Variant::BOOL, "is_tracking"),
+			PropertyInfo(Variant::INT, "mode", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_CLASS_IS_ENUM, "DisplayXRInterface.EyeTrackingMode")));
 
 	BIND_ENUM_CONSTANT(EYE_TRACKING_MANAGED);
 	BIND_ENUM_CONSTANT(EYE_TRACKING_MANUAL);
@@ -626,7 +628,7 @@ void DisplayXRInterface::_process() {
 void DisplayXRInterface::set_eye_tracking_signalled(bool p_tracking) {
 	if (p_tracking != signalled_eye_tracking) {
 		signalled_eye_tracking = p_tracking;
-		emit_signal("eye_tracking_changed", p_tracking);
+		emit_signal("eye_tracking_changed", p_tracking, get_eye_tracking_mode());
 	}
 }
 
@@ -836,6 +838,14 @@ bool DisplayXRInterface::is_session_running() const {
 bool DisplayXRInterface::is_display_3d() const {
 	const dxr::RenderingMode *m = active_session().get_active_mode();
 	return m && m->hardware_3d && m->view_count >= 2;
+}
+
+void DisplayXRInterface::call_when_running(const Callable &p_callable) {
+	if (is_session_running()) {
+		p_callable.call();
+	} else {
+		connect("session_started", p_callable, CONNECT_ONE_SHOT);
+	}
 }
 
 bool DisplayXRInterface::request_display_mode(bool p_3d) {

@@ -24,6 +24,7 @@ var failures := PackedStringArray()
 var atlas_prefixes := PackedStringArray()
 var captured_modes := PackedStringArray()
 var pick_point := Vector2()
+var ran_when_running := false
 var pick_clicks := 0
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
@@ -40,6 +41,7 @@ func _ready() -> void:
 		get_tree().quit(2)
 		return
 	xr.display_mode_changed.connect(_on_mode_changed)
+	xr.call_when_running(func() -> void: ran_when_running = true)
 	xr.display_mode_request_denied.connect(_on_mode_denied)
 	add_stereo_quad()
 	add_window_ui()
@@ -85,6 +87,8 @@ func capture(name: String) -> void:
 
 
 func check_once() -> void:
+	if not ran_when_running:
+		failures.append("call_when_running did not call")
 	# The first located views and the eye tracking mode.
 	var info: Dictionary = xr.get_display_info()
 	if xr.get_eye_positions().size() != 2 or xr.get_physical_eye_positions().size() != 2:

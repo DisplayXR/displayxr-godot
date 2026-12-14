@@ -96,6 +96,8 @@ public:
 	// Script API.
 	static bool is_runtime_available();
 	bool is_session_running() const;
+	// Calls p_callable now if the session runs, else once it starts.
+	void call_when_running(const Callable &p_callable);
 	bool is_display_3d() const;
 	// Smooth by default: the disparity ramps out before 2D and in after 3D
 	// (mode_switch_seconds, 0 = at once).
