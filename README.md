@@ -9,6 +9,10 @@ module (Vulkan, Direct3D 12 or OpenGL) or on the plugin's own session
 (Direct3D 12). Linux, macOS and Android builds run on Godot's OpenXR module
 and are not tried on a 3D display yet.
 
+New to the plugin? [docs/QuickStart.md](docs/QuickStart.md) goes from an
+empty project to 3D in six steps, and lists where the logs are and what the
+common log lines mean.
+
 ## Contents
 
 - [Overview](#overview)
