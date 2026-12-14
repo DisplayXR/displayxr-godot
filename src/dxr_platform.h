@@ -27,10 +27,12 @@ int xr_mode_argument();
 // expect one thread.
 bool is_render_thread_separate();
 
-// Godot's screen index (EnumDisplayMonitors order, as Godot's DisplayServer
-// counts them) of the monitor holding the virtual-desktop point p_x, p_y in
-// physical pixels, -1 if none. Looked up per-monitor DPI aware (thread scope),
-// so it holds whatever DPI awareness the process ended up with.
+// Godot's screen index of the monitor holding the desktop point p_x, p_y in
+// the runtime's desktop space, -1 if none (and on other platforms).
+// Windows: physical virtual-desktop pixels, in EnumDisplayMonitors order as
+// Godot counts monitors, looked up per-monitor DPI aware (thread scope), so it
+// holds whatever DPI awareness the process ended up with. macOS: CoreGraphics
+// global display points, in [NSScreen screens] order as Godot counts screens.
 int screen_at_desktop_point(int32_t p_x, int32_t p_y);
 
 // Points the runtime's D3D adapter choice at the adapter of p_luid (a packed

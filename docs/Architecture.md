@@ -34,7 +34,7 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/dxr_input.*` | Own session only: hand tracking (`XR_EXT_hand_tracking`, the rig chained on the joint locate) and controllers (the `displayxr_input` action set: `khr/simple_controller`, and the MX Ink stylus with `XR_LOGITECH_mx_ink_stylus_interaction`). | `DisplayXRControllers`, `DisplayXRHandTracking` |
 | `src/displayxr_input.*` | Own session only: publishes them as Godot trackers (`left_hand` / `right_hand`, `/user/hand_tracker/left` / `right`), placed by the rig node's transform under its `XROrigin3D`; haptics. | `DisplayXRInputDevice` (DisplayXRInput module) |
 | `src/displayxr_editor*.*` | Editor only: the app manifest written (and optionally registered) on export, the rig gizmos, the add-rig menu, the project check. | `DisplayXREditor` module (`DisplayXRManifestSettings`, `DisplayXRRigVisualizers`) |
-| `src/dxr_platform.*` | Windows helpers: the monitor under a desktop point, pointing the runtime at Godot's GPU, the thread model check, the pictures folder. | — |
+| `src/dxr_platform.*`, `src/dxr_platform_cocoa.mm` | Process helpers: the command line, the thread model check, the monitor under a desktop point (Windows, macOS), pointing the runtime at Godot's GPU, the pictures folder. | — |
 | `src/dxr_settings.*` | Project settings helpers. | — |
 | `src/dxr_cursor_depth.*`, `src/dxr_display_zone.*` | The depth cursor's chain and footprint math (`XR_DXR_cursor_depth`), the display zone (`XR_DXR_display_zones`): engine-neutral. | Unity `displayxr_cursor_depth_math.h`, `ps_cursor_chain` |
 | `src/displayxr_features.*`, `src/displayxr_interface_features.cpp` | Both on one session path (a `dxr::LocateHook` on `locate_views`): the zone's pixel rect, the pointer, the physics footprint rays, the OS cursor; and their script API on the singleton. | Unity `DisplayXRCursorDepth` |
@@ -348,6 +348,10 @@ editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
 3D while that tab is on the 3D display. On X11 Godot's screen positions are
 the desktop's physical pixels, so the screen is found by Godot's own screen
 rects; under Wayland a window cannot place itself, and the plugin only says so.
+On macOS the runtime's rect is in CoreGraphics points from the main display's
+top-left, while Godot's screen positions are scaled and start at the top-left
+of all screens, so the screen is the `NSScreen` whose `CGDisplayBounds` holds
+the rect's centre; Godot counts screens in `[NSScreen screens]` order.
 
 ## Swapchain (own session)
 
@@ -458,8 +462,7 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 - Linux, macOS and Android builds exist (Godot's OpenXR module path) but are
   not tried on a 3D display yet. On X11 and macOS the runtime presents into a
   child of the game window; under Wayland and on Android it opens its own
-  window (the Wayland and Android surface bindings are not chained yet). On
-  macOS the window is not moved to the 3D display.
+  window (the Wayland and Android surface bindings are not chained yet).
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display.)

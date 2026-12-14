@@ -435,7 +435,7 @@ void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
 }
 
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	// Acted on once per desktop position: when the runtime first knows it, and
 	// again if the panel moves (another monitor layout, a hotplug).
 	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
@@ -466,10 +466,16 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	const Vector2i panel = info.desktop_width > 0 && info.desktop_height > 0
 			? Vector2i(info.desktop_left + info.desktop_width / 2, info.desktop_top + info.desktop_height / 2)
 			: Vector2i(info.desktop_left, info.desktop_top);
-#ifdef _WIN32
+#if defined(_WIN32)
 	// The runtime's rect is in physical pixels, which Godot's own screen
 	// positions are only when the process became per-monitor DPI aware. So
 	// the monitor is found natively, per-monitor aware.
+	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+#elif defined(__APPLE__)
+	// The runtime's rect is in CoreGraphics points from the main display's
+	// top-left; Godot's screen positions are scaled to the largest screen
+	// scale and start at the top-left of all screens. So the screen is found
+	// natively.
 	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
 #else
 	// On X11 Godot's screen positions are the desktop's physical pixels, as

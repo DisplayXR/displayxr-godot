@@ -301,9 +301,11 @@ void *find_game_window() {
 	return nullptr;
 }
 
+#ifndef __APPLE__ // dxr_platform_cocoa.mm
 int screen_at_desktop_point(int32_t, int32_t) {
 	return -1;
 }
+#endif
 
 void steer_runtime_to_adapter(uint64_t) {}
 
