@@ -16,6 +16,10 @@ namespace dxr {
 
 namespace {
 
+// XR_DXR_display_info: XrDisplayDesktopInfoDXR (the full panel rect) came with
+// spec 18. From then on an all-zero rect means "unknown".
+constexpr uint32_t DISPLAY_INFO_DESKTOP_RECT_SPEC = 18;
+
 const char *denial_reason_text(int32_t p_reason) {
 	switch (p_reason) {
 		case XR_DISPLAY_MODE_DENIAL_REASON_WORKSPACE_OWNS_MODE_DXR:
@@ -159,6 +163,7 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) 
 		enabled.push_back(name);
 	}
 	view_rig_version = version_of(XR_DXR_VIEW_RIG_EXTENSION_NAME);
+	display_info_version = version_of(XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
 
 	XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
 	CharString app = p_app_name.utf8();
@@ -235,16 +240,17 @@ bool Session::refresh_display_info() {
 	d.recommended_scale_x = info.recommendedViewScaleX > 0.0f ? info.recommendedViewScaleX : 0.5f;
 	d.recommended_scale_y = info.recommendedViewScaleY > 0.0f ? info.recommendedViewScaleY : 0.5f;
 
-	// The full rect (v18) says where the panel is. The origin-only struct
-	// (v16) reports (0, 0) both for "primary monitor" and "unknown", so it is
-	// used only once the rest of the display info is known.
+	// The full rect (v18) says where the panel is; all zero means unknown, and
+	// then the window is not moved. The origin-only struct (v16) reports (0, 0)
+	// both for "primary monitor" and "unknown", so it is used only from a
+	// runtime without the rect, and once the rest of the display info is known.
 	if (desk.desktopRect.extent.width > 0 && desk.desktopRect.extent.height > 0) {
 		d.has_desktop_origin = true;
 		d.desktop_left = desk.desktopRect.offset.x;
 		d.desktop_top = desk.desktopRect.offset.y;
 		d.desktop_width = desk.desktopRect.extent.width;
 		d.desktop_height = desk.desktopRect.extent.height;
-	} else if (d.valid) {
+	} else if (d.valid && display_info_version < DISPLAY_INFO_DESKTOP_RECT_SPEC) {
 		d.has_desktop_origin = true;
 		d.desktop_left = pos.left;
 		d.desktop_top = pos.top;

@@ -108,6 +108,10 @@ private:
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
 	// When the runtime stopped the session (ticks, ms), -1 while it runs.
 	int64_t stopped_since_ms = -1;
+	// The panel's desktop rect the window was last placed for. Not an all-zero
+	// rect: an older runtime reports the primary monitor as origin (0, 0).
+	static inline const Rect2i NOT_PLACED = Rect2i(0, 0, -1, -1);
+	Rect2i window_placed = NOT_PLACED;
 
 	// Render target. Recreated when the window size or the mode changes.
 	Size2i render_size = Size2i(0, 0);

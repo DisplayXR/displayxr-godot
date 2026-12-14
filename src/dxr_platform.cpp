@@ -25,6 +25,8 @@ constexpr int THREAD_MODEL_SEPARATE = 2;
 
 #ifdef _WIN32
 
+const HANDLE PER_MONITOR_AWARE_V2 = (HANDLE)(intptr_t)-4; // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+
 std::string to_utf8(const wchar_t *p_text) {
 	if (!p_text || !*p_text) {
 		return std::string();
@@ -88,6 +90,43 @@ bool is_render_thread_separate() {
 
 #ifdef _WIN32
 
+int screen_at_desktop_point(int32_t p_x, int32_t p_y) {
+	// The runtime's desktop rect is in physical pixels. Godot's own screen
+	// positions are physical only if the process became per-monitor aware,
+	// so the monitor is found here, in a per-monitor aware thread scope (as
+	// the Unity plugin moves its window, displayxr-unity #266), and handed to
+	// Godot by index: the enumeration order does not depend on DPI awareness.
+	typedef HANDLE(WINAPI * SetThreadContextFn)(HANDLE);
+	HMODULE user32 = GetModuleHandleW(L"user32.dll");
+	auto set_thread_context = user32 ? (SetThreadContextFn)(void *)GetProcAddress(user32, "SetThreadDpiAwarenessContext") : nullptr;
+	const HANDLE previous = set_thread_context ? set_thread_context(PER_MONITOR_AWARE_V2) : nullptr;
+
+	struct Search {
+		HMONITOR target;
+		int index;
+		int found;
+	} search = { MonitorFromPoint(POINT{ (LONG)p_x, (LONG)p_y }, MONITOR_DEFAULTTONULL), 0, -1 };
+	if (search.target) {
+		EnumDisplayMonitors(
+				nullptr, nullptr,
+				[](HMONITOR p_monitor, HDC, LPRECT, LPARAM p_param) -> BOOL {
+					Search *s = reinterpret_cast<Search *>(p_param);
+					if (p_monitor == s->target) {
+						s->found = s->index;
+						return FALSE;
+					}
+					s->index++;
+					return TRUE;
+				},
+				reinterpret_cast<LPARAM>(&search));
+	}
+
+	if (previous) {
+		set_thread_context(previous);
+	}
+	return search.found;
+}
+
 void steer_runtime_to_adapter(uint64_t p_luid) {
 	const char *NAME = "DXR_D3D_FORCE_GPU";
 	if (GetEnvironmentVariableW(L"DXR_D3D_FORCE_GPU", nullptr, 0) > 0) {
@@ -136,6 +175,10 @@ void steer_runtime_to_adapter(uint64_t p_luid) {
 }
 
 #else
+
+int screen_at_desktop_point(int32_t, int32_t) {
+	return -1;
+}
 
 void steer_runtime_to_adapter(uint64_t) {}
 

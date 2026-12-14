@@ -29,7 +29,9 @@ struct DisplayInfo {
 	float recommended_scale_x = 0.5f;
 	float recommended_scale_y = 0.5f;
 
-	// Where the panel sits on the desktop, if the runtime says.
+	// Where the panel sits on the desktop, in physical virtual-desktop pixels,
+	// if the runtime says. Width and height are 0 when only the origin is known
+	// (display_info spec 16-17).
 	bool has_desktop_origin = false;
 	int32_t desktop_left = 0;
 	int32_t desktop_top = 0;
@@ -165,6 +167,7 @@ private:
 	bool exit_requested = false;
 
 	uint32_t view_rig_version = 0;
+	uint32_t display_info_version = 0;
 	DisplayInfo display_info;
 	bool log_display_info_done = false;
 	std::vector<RenderingMode> modes;

@@ -6,7 +6,6 @@
 #include "dxr_platform.h"
 
 #include <godot_cpp/classes/engine.hpp>
-#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
@@ -299,6 +298,7 @@ void DisplayXRInterface::teardown() {
 	render_size = Size2i(0, 0);
 	have_views = false;
 	stopped_since_ms = -1;
+	window_placed = NOT_PLACED;
 
 	if (was_initialized) {
 		dxr::log_info("submitted ", frames_submitted, " frame(s) with an image, ", frames_empty, " without.");
@@ -315,31 +315,37 @@ void DisplayXRInterface::teardown() {
 
 void DisplayXRInterface::place_window_on_display() {
 #ifdef _WIN32
+	// Acted on once per desktop position: when the runtime first knows it
+	// (the display info can arrive after the session started), and again if
+	// the panel moves (another monitor layout, a hotplug).
 	const dxr::DisplayInfo &info = session.get_display_info();
-	if (!info.has_desktop_origin || !get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
+	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
+	if (!info.has_desktop_origin || where == window_placed) {
+		return;
+	}
+	window_placed = where;
+	if (!get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
 		return;
 	}
 	// Run from the editor, the game window sits inside the editor's Game tab
 	// (Godot passes the tab's window with --wid). It cannot move or go
 	// fullscreen there; it shows 3D where the editor window is.
-	if (OS::get_singleton()->get_cmdline_args().has("--wid")) {
+	if (!dxr::command_line_value("--wid").empty()) {
 		dxr::log_info("the game runs inside the editor's Game tab; it shows 3D while that tab is on the 3D display.");
 		return;
 	}
 	DisplayServer *ds = DisplayServer::get_singleton();
-	// Godot's screen positions are relative to the top-left of the virtual
-	// desktop; the runtime reports absolute virtual-desktop pixels. Both are
-	// physical pixels (Godot is per-monitor DPI aware).
-	const Vector2i origin(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-	const Vector2i panel(info.desktop_left, info.desktop_top);
-	int screen = -1;
-	for (int i = 0; i < ds->get_screen_count(); i++) {
-		if (ds->screen_get_position(i) + origin == panel) {
-			screen = i;
-			break;
-		}
-	}
-	if (screen < 0) {
+	// The runtime's rect is in physical pixels, which Godot's own screen
+	// positions are only when the process became per-monitor DPI aware. So
+	// the monitor is found natively, per-monitor aware, and Godot moves the
+	// window by screen index, in its own coordinates (it also keeps its
+	// fullscreen state that way). The rect's centre, or the origin when only
+	// that is known.
+	const Vector2i panel = info.desktop_width > 0 && info.desktop_height > 0
+			? Vector2i(info.desktop_left + info.desktop_width / 2, info.desktop_top + info.desktop_height / 2)
+			: Vector2i(info.desktop_left, info.desktop_top);
+	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+	if (screen < 0 || screen >= ds->get_screen_count()) {
 		dxr::log_warn("no screen at the 3D display's position (", panel, "); the window stays where it is.");
 		return;
 	}
@@ -464,6 +470,7 @@ void DisplayXRInterface::_process() {
 		display_info_poll_frames = 0;
 		session.refresh_display_info();
 	}
+	place_window_on_display();
 	if (session.is_lost()) {
 		have_views = false;
 		return;
