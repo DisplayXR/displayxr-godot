@@ -26,3 +26,26 @@ First version.
   and its icons, from the *DisplayXR > App Manifest* project settings.
 - Editor gizmos for the convergence plane and the virtual display, and
   configuration warnings on the rig nodes.
+- Stereo object picking: while a rig node renders DisplayXR's views it takes
+  over the viewport's physics object picking, with the ray through the views
+  the display shows. `project_stereo_ray_origin` / `_normal`,
+  `project_stereo_position`, `unproject_stereo_position`,
+  `is_stereo_position_behind` and `get_eye_transform` on the rig nodes.
+- `DisplayXRWindowUI`: a `CanvasLayer` drawn over the 3D views as a
+  window-space layer, at a set disparity.
+- `DisplayXRAutoConvergence`: a port of the Unity plugin's auto-convergence
+  (Auto, Raycast and Target modes).
+- 2D/3D switches ease the stereo out and in (`mode_switch_seconds`, setting
+  `displayxr/rendering/mode_switch_seconds`), in the Unity plugin's order.
+- Atlas captures go to `<Pictures>/DisplayXR/<project>-<n>` by default and
+  send `atlas_saved` / `atlas_capture_failed`; `projection_only` defaults to
+  on.
+- `DisplayXRInterface.get_singleton()`, `call_when_running()`,
+  `session_started`, and the tracking mode in `eye_tracking_changed`.
+- Own session: on a machine with several GPUs the runtime is pointed at
+  Godot's GPU (`DXR_D3D_FORCE_GPU`, unless set); if it still picks another
+  one, 3D does not start. A session that stays stopped falls back to 2D after
+  3 seconds; a loss reported by a frame call ends the session like a loss
+  event. Godot's separate render thread mode (also `--render-thread`) is
+  refused. The window is moved again when the display's position arrives
+  late, and found on the right monitor on mixed-DPI desktops.

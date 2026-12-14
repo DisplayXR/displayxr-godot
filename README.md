@@ -35,12 +35,19 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
   Forward+ and Mobile (Vulkan or Direct3D 12) and on Compatibility (OpenGL).
 - **Zero-copy.** Godot renders straight into the runtime's swapchain images.
   The runtime weaves them into the window.
-- **2D/3D switching** from script, with signals for the result.
+- **2D/3D switching** from script, with signals for the result. The switch
+  is smooth: the stereo eases out before 2D and back in after 3D.
 - **Eye tracking** from script: the tracked eye and viewer positions, managed
   or manual tracking, and a signal when tracking starts or stops.
 - **Atlas capture**: saves the frame the runtime weaves (all views) as a PNG.
 - **Stereo shaders**: per-eye values in your own shaders, and a ready-made
   shader for side-by-side or top-bottom stereo images.
+- **2D UI in 3D**: `DisplayXRWindowUI`, a `CanvasLayer` the runtime draws over
+  the 3D views, at a depth you choose.
+- **Mouse picking in stereo**: `mouse_entered`, `input_event` and the rest
+  reach physics bodies with the ray through the views the display shows.
+- **Auto convergence**: `DisplayXRAutoConvergence` keeps the scene in a
+  comfortable depth range, as the Unity plugin's component does.
 - **Launcher manifest on export**: a Windows export also writes the
   `.displayxr.json` file and icons the DisplayXR shell lists apps by.
 - **Editor gizmos** for the convergence plane and the virtual display, and
@@ -141,7 +148,13 @@ behind it (−Z). The viewer looks through the display as through a window.
 | `parallax_factor` | 1.0 | Head-motion parallax, 0–1. |
 
 Both nodes have `auto_start` (default on). With it off, call `start()` on the
-node when you want DisplayXR to start.
+node when you want DisplayXR to start. `stereo_object_picking` (default on)
+is described under [Mouse picking](#mouse-picking).
+
+When DisplayXR is not running (in the editor, or after a fall back to 2D) the
+node is an ordinary camera with the same framing: `DisplayXRCamera` at its
+`vertical_fov`, `DisplayXRDisplay` as seen from the display's nominal viewer
+position.
 
 ### Several rigs
 
@@ -155,6 +168,76 @@ The rig nodes show a warning in the Scene dock when the project cannot run
 3D: *XR > Shaders* off, or, for the plugin's own session, a renderer other
 than Forward+ or Mobile on Direct3D 12.
 
+### Mouse picking
+
+Godot's physics object picking does not work in a stereo view: it warns and
+turns itself off. While a rig node renders DisplayXR's views and its viewport
+has *Physics Object Picking* on, the rig does the picking instead, with the
+ray from between the eyes through the display. Physics bodies get the same
+calls as with Godot's own picking: `mouse_entered` / `mouse_exited`,
+`input_event` (the pressed button keeps sending to the body it went down on)
+and `_input_event`. Turn `stereo_object_picking` off to leave picking to
+Godot.
+
+For your own rays, the rig nodes have stereo versions of the `Camera3D`
+methods. Screen points are in window pixels (the mouse position); `eye` is
+`DisplayXRRig.EYE_CENTER` (default), `EYE_LEFT` or `EYE_RIGHT`:
+
+| Method | Returns |
+|---|---|
+| `project_stereo_ray_origin(screen_point, eye)` | Where the ray for that point starts. |
+| `project_stereo_ray_normal(screen_point, eye)` | Its direction. |
+| `project_stereo_position(screen_point, z_depth, eye)` | The world point at `z_depth` in front of the eye. |
+| `unproject_stereo_position(world_point, eye)` | The screen point of a world point. |
+| `is_stereo_position_behind(world_point, eye)` | `true` if the point is behind the eye. |
+| `get_eye_transform(eye)` | The eye's pose in the world. |
+
+While DisplayXR is not running they give the plain camera's answer.
+`Camera3D.project_ray_*` is off while XR renders the window: Godot sizes the
+viewport to the render target but leaves the mouse in window pixels.
+
+### Auto convergence
+
+`DisplayXRAutoConvergence` goes under a `DisplayXRCamera`. Each frame it
+sets the rig's `convergence_distance` (and, with `drive_stereo_strength`,
+lowers `ipd_factor`) so the scene's depth stays within comfortable limits on
+the display. It is a port of the Unity plugin's component, with the same
+defaults.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `mode` | Auto | `MODE_AUTO` and `MODE_RAYCAST` sample the scene with a grid of physics rays; `MODE_TARGET` converges on `target`. `MODE_DEPTH` falls back to rays (see below). |
+| `target` | none | The `Node3D` to converge on in Target mode (its meshes' bounds). |
+| `drive_stereo_strength` | on | Lower `ipd_factor` when the depth range is too deep for the limits. |
+| `min_convergence_distance`, `max_convergence_distance` | 0.3 m, 100 m | The range it drives in. |
+| `time_constant` | 1.2 s | How quickly it follows. |
+| `depth_scale`, `front_cap_degrees`, `behind_cap_degrees` | 1, 0.6°, 1.2° | The comfort limits, in degrees of disparity at the viewer. |
+| `collision_mask`, `ignore_nearer_than`, `raycast_max_distance` | all, 0, 1000 | What the rays see. Objects need collision shapes. |
+
+`reset_convergence()` jumps to the next measurement (after a cut or a
+teleport). The authored `convergence_distance` and `ipd_factor` come back
+when the node leaves the tree or is disabled. The rays need physics bodies:
+a scene without collision shapes is seen as sky, and the node holds.
+Depth-buffer sampling (Unity's Depth mode) is not available: Godot does not
+tell a compositor effect which part of the target it renders on the OpenXR
+module path, and the Compatibility renderer has no compositor effects.
+
+### 2D UI: DisplayXRWindowUI
+
+Godot draws no 2D canvas into a stereo view, so a plain `CanvasLayer`
+disappears while 3D runs. Use a `DisplayXRWindowUI` instead: it is a
+`CanvasLayer`, and while DisplayXR runs, the runtime draws its canvas over
+the 3D views across the whole window. Its Controls get input as in any
+`CanvasLayer`.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `disparity` | 0 | Depth of the UI as a fraction of the window width: 0 = on the display surface, positive = behind it. |
+| `resolution_scale` | 1 | The UI is drawn at the window size times this. |
+
+`is_layered()` is `true` while the runtime draws it. Without DisplayXR it is
+an ordinary `CanvasLayer`.
+
 ### Editor gizmos
 
 In the 3D editor, `DisplayXRCamera` shows its convergence plane (cyan): the
@@ -165,27 +248,36 @@ viewed from 0.6 m.
 
 ## Script API
 
-The interface is registered with the XR server as `"DisplayXR"`:
+Scripts reach the interface with `DisplayXRInterface.get_singleton()`, also
+before DisplayXR runs (an XR interface is reference-counted, so it is not
+registered as an engine singleton). It is also on the XR server as
+`"DisplayXR"`.
 
 ```gdscript
-var xr := XRServer.find_interface("DisplayXR")
-if xr and xr.is_initialized():
+var xr := DisplayXRInterface.get_singleton()
+
+func _ready() -> void:
     xr.display_mode_changed.connect(func(is_3d): print("3D" if is_3d else "2D"))
-    xr.request_display_mode(false)   # ask for 2D
+    xr.call_when_running(func(): xr.request_display_mode(false))   # ask for 2D
 ```
 
 | Method | Returns |
 |---|---|
+| `DisplayXRInterface.is_runtime_available()` | Static: `true` if a DisplayXR runtime is installed and active. |
+| `is_session_running()` | `true` while the OpenXR session runs. |
+| `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |
-| `request_display_mode(mode_3d: bool)` | Sends the request; the answer arrives as a signal. |
+| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. The answer arrives as a signal. Before the session runs, the request waits for it. |
+| `is_mode_switching()` | `true` while a switch eases in or out. |
+| `mode_switch_seconds` | Property: how long the easing takes (0.18 s; 0 = at once). |
 | `get_display_info()` | Dictionary, see below. |
 | `is_eye_tracking()` | `true` while the eyes are tracked. |
-| `request_eye_tracking_mode(manual: bool)` | Managed (`false`, the usual default): the display's tracker smooths the eyes and handles losing them. Manual (`true`): unfiltered eye positions; the app reacts to `eye_tracking_changed` itself. Returns `false` if the display does not offer the mode. |
+| `get_eye_tracking_mode()` | `EYE_TRACKING_MANAGED` or `EYE_TRACKING_MANUAL`. |
+| `request_eye_tracking_mode(mode)` | Managed (the usual default): the display's tracker smooths the eyes and handles losing them. Manual: unfiltered eye positions; the app reacts to `eye_tracking_changed` itself. Returns `false` if the display does not offer the mode. |
 | `get_eye_positions()` | `PackedVector3Array`: the left and right eye relative to the current rig node, in its local space. Empty before the first frame. |
 | `get_viewer_position()` | `Vector3`: the point between the eyes, in the rig node's local space. Use `rig.to_global()` for world space. |
 | `get_physical_eye_positions()` | `PackedVector3Array`: the eyes in metres from the display centre (+X right, +Y up, +Z towards the viewer), whatever the rig. |
-| `capture_atlas(path_prefix := "", projection_only := false)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<views>_<cols>x<rows>.png`. The default prefix is `user://displayxr_<date-time>`. `projection_only` leaves out layers drawn on top of the 3D views. Returns a Dictionary (`path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. |
-| `is_session_running()` | `true` while the OpenXR session runs. |
+| `capture_atlas(path_prefix := "", projection_only := true)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<views>_<cols>x<rows>.png`. The default prefix is `<Pictures>/DisplayXR/<project name>-<n>`, numbered after the captures already there, as in the Unity plugin. `projection_only` leaves out layers drawn on top of the 3D views (`DisplayXRWindowUI`). Returns a Dictionary (`path`, `path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. |
 
 `get_display_info()` keys:
 
@@ -205,9 +297,13 @@ if xr and xr.is_initialized():
 
 | Signal | When |
 |---|---|
-| `display_mode_changed(is_3d)` | The display changed mode (or was already in the requested one). |
-| `display_mode_request_denied(requested_3d, reason)` | The runtime refused a request. Reason 7 means the window is hidden; the runtime applies the request when the window is seen again. |
-| `eye_tracking_changed(is_tracking)` | The runtime found or lost the viewer's eyes. |
+| `session_started` | The session runs (also after the runtime restarted it). |
+| `display_mode_changed(is_3d)` | The display changed mode. |
+| `display_mode_request_denied(requested_3d, reason)` | The runtime refused a request. `reason` is a `ModeRequestDenial`; with `DENIED_WINDOW_HIDDEN` the runtime applies the request when the window is seen again. |
+| `hardware_display_state_changed(is_3d)` | The display's 3D hardware (the lens) switched. |
+| `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
+| `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
+| `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
 | `session_stopped` | The runtime stopped the session. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 
@@ -272,6 +368,7 @@ The values come from *Project Settings > DisplayXR > App Manifest*:
 | `displayxr/window/fullscreen_on_display` | on | Make it fullscreen there. |
 | `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while DisplayXR runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
+| `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
 
 The app manifest settings are under [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell).
 
@@ -288,8 +385,9 @@ convergence plane. Open it in Godot 4.8 and run it.
 | W A S D / Q E | Move the camera |
 | Up / Down | Convergence distance |
 | F1 | Print the display info and the viewer position |
-| F2 | Capture the atlas to `user://` |
+| F2 | Capture the atlas to `Pictures/DisplayXR` |
 | Esc | Quit |
+| Mouse | Hovering highlights an object; a click prints its name |
 
 ## Running without a 3D display
 
@@ -303,8 +401,10 @@ Godot_v4.8-stable_win64_console.exe --path project
 
 `project/tests/smoke_test.tscn` runs the sample, switches between 2D and 3D a
 few times, and checks that the render target follows. Along the way it reads
-the eye positions, requests an eye tracking mode, captures the atlas, switches
-to the display rig and back, and draws a quad with the stereo image shader.
+the eye positions, requests an eye tracking mode, captures the atlas, checks
+the eased switch and `call_when_running()`, clicks a physics body through
+stereo picking, switches to the display rig and back, and draws a quad with
+the stereo image shader.
 Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start:
 
 ```bat
@@ -320,13 +420,17 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.
-- 2D `CanvasLayer` UI is not shown while 3D runs; put UI in the 3D scene.
+- A plain 2D `CanvasLayer` is not shown while 3D runs; use
+  `DisplayXRWindowUI` for UI over the 3D views.
 - No 3D preview in the editor (the gizmos show the rig); run the project to
   see 3D.
 - The manifest is written for Windows exports only.
 - Godot's separate render thread mode is not supported; use the default (Safe).
-- If Godot renders on a different GPU than the runtime asks for, the plugin
-  warns. Choose the GPU with Godot's `--gpu-index`.
+- On a machine with several GPUs, the plugin's own session points the
+  runtime at the GPU Godot renders on. If the runtime still picks another one,
+  the plugin does not start 3D and the game runs in 2D. Choose Godot's GPU
+  with `--gpu-index`, or set `DXR_D3D_FORCE_GPU` (`scanout`, `igpu`, `dgpu` or
+  an adapter index) yourself.
 - Hand tracking and controllers: on the OpenXR module path, Godot's own OpenXR
   input (the action map, and hand tracking where the runtime offers it) works
   as with any runtime; the plugin adds nothing to it. The plugin's own session
