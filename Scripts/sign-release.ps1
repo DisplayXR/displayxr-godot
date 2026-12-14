@@ -45,17 +45,26 @@ function Test-Signed($file) {
     (Get-AuthenticodeSignature $file).Status -eq 'Valid'
 }
 
+# Split SIGN_CMD into words. A double-quoted word keeps its spaces, so a
+# signer under "C:\Program Files\..." works when SIGN_CMD quotes it.
+function Split-SignCmd([string]$cmd) {
+    @([regex]::Matches($cmd, '"([^"]*)"|(\S+)') | ForEach-Object {
+        if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
+    })
+}
+
 function Invoke-Sign($file) {
-    $parts = $SignCmd -split '\s+'
+    $parts = Split-SignCmd $SignCmd
+    if ($parts.Count -eq 0) { throw "SignCmd is empty" }
     $exe   = $parts[0]
-    # A single-token SIGN_CMD (a bare signer path, no extra args) would make
-    # $parts[1..($parts.Length-1)] the range 1..0, which PowerShell evaluates
+    # A single-word SIGN_CMD (a bare signer path, no extra args) would make
+    # $parts[1..($parts.Count-1)] the range 1..0, which PowerShell evaluates
     # DESCENDING (1,0) and thus injects the signer path back as a bogus arg (it
-    # ends up signing the .bat itself). Guard on Count so a lone token passes
+    # ends up signing the .bat itself). Guard on Count so a lone word passes
     # ONLY the file path.
-    $rest  = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
-    $args  = @($rest) + $file
-    & $exe @args
+    $rest     = if ($parts.Count -gt 1) { $parts[1..($parts.Count - 1)] } else { @() }
+    $signArgs = @($rest) + $file
+    & $exe @signArgs
     if ($LASTEXITCODE -ne 0) { throw "Signing failed for $file (exit $LASTEXITCODE)" }
 }
 

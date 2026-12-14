@@ -53,7 +53,14 @@ Stop and report if any of these fails:
 ## 3. Wait for CI
 
 ```bash
-RID=$(gh run list -R DisplayXR/displayxr-godot --workflow lint --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')
+# The run can take a few seconds to appear after the push.
+RID=""
+for i in $(seq 1 20); do
+  RID=$(gh run list -R DisplayXR/displayxr-godot --workflow lint --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+  [ -n "$RID" ] && break
+  sleep 6
+done
+[ -n "$RID" ] || { echo "no CI run for vX.Y.Z"; exit 1; }
 gh run watch "$RID" -R DisplayXR/displayxr-godot --interval 20 --exit-status
 gh release view vX.Y.Z -R DisplayXR/displayxr-godot --json isDraft,assets
 ```
@@ -94,10 +101,22 @@ The result must be `N/N` with N > 0. If neither signing way is set up, or
 the check is not all-Valid, stop and ask the user before publishing
 unsigned libraries.
 
-Re-zip from `$D/zip` (the zip's root is `addons/`) and replace the asset:
+Re-zip and replace the asset. Git Bash has no `zip`, and PowerShell 5.1's
+`Compress-Archive` writes `\` into entry names, so Python writes the zip: the
+same entries as the downloaded one, in the same order, each read from `$D/zip`
+(the signed DLLs included):
 
 ```bash
-(cd "$D/zip" && zip -qr "$D/signed/displayxr-godot-X.Y.Z.zip" addons)   # or Compress-Archive
+mkdir -p "$D/signed"
+python - "$D/displayxr-godot-X.Y.Z.zip" "$D/zip" "$D/signed/displayxr-godot-X.Y.Z.zip" <<'PY'
+import os, sys, zipfile
+src, root, out = sys.argv[1:4]
+with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+    for info in zin.infolist():
+        data = b"" if info.is_dir() else open(os.path.join(root, *info.filename.split("/")), "rb").read()
+        zout.writestr(info, data)
+PY
+unzip -l "$D/signed/displayxr-godot-X.Y.Z.zip" | tail -1   # the same file count as the download
 gh release upload vX.Y.Z "$D/signed/displayxr-godot-X.Y.Z.zip" --clobber -R DisplayXR/displayxr-godot
 ```
 
