@@ -3,6 +3,8 @@
 
 #include "displayxr_interface.h"
 
+#include "dxr_platform.h"
+
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
@@ -142,10 +144,11 @@ bool DisplayXRInterface::check_renderer() const {
 				"'. Set Project Settings > Rendering > Rendering Device > Driver (Windows) to d3d12.");
 		return false;
 	}
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (ps && ps->has_setting("rendering/driver/threads/thread_model") &&
-			(int)ps->get_setting("rendering/driver/threads/thread_model") == 2) {
-		dxr::log_warn("the separate render thread model is not supported yet; use Safe.");
+	// _process runs on the main thread, _pre_render and _end_frame on the
+	// render thread: with a separate one they would race.
+	if (dxr::is_render_thread_separate()) {
+		dxr::log_error("DisplayXR does not support the separate render thread yet; set Rendering > Driver > Thread Model to Safe.");
+		return false;
 	}
 	return true;
 }
@@ -162,8 +165,25 @@ bool DisplayXRInterface::_initialize() {
 		return false;
 	}
 
+	rd = RenderingServer::get_singleton()->get_rendering_device();
+	d3d_device = (ID3D12Device *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0);
+	d3d_queue = (ID3D12CommandQueue *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0);
+	if (!d3d_device || !d3d_queue) {
+		dxr::log_error("could not get Godot's D3D12 device and queue.");
+		teardown();
+		return false;
+	}
+#ifdef _WIN32
+	// The session runs on Godot's device, so the runtime must pick Godot's
+	// GPU. It reads DXR_D3D_FORCE_GPU at the graphics requirements call; set
+	// before the DLL loads, so its CRT sees it however it links.
+	const uint64_t godot_luid = dxr::pack_luid(d3d_device->GetAdapterLuid());
+	dxr::steer_runtime_to_adapter(godot_luid);
+#endif
+
 	if (!runtime.load()) {
 		dxr::log_warn("runtime not found; continuing in 2D.");
+		teardown();
 		return false;
 	}
 
@@ -177,23 +197,17 @@ bool DisplayXRInterface::_initialize() {
 		return false;
 	}
 
-	rd = RenderingServer::get_singleton()->get_rendering_device();
-	d3d_device = (ID3D12Device *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0);
-	d3d_queue = (ID3D12CommandQueue *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0);
-	if (!d3d_device || !d3d_queue) {
-		dxr::log_error("could not get Godot's D3D12 device and queue.");
-		teardown();
-		return false;
-	}
-
 #ifdef _WIN32
 	uint64_t want_luid = 0;
-	if (session.get_d3d12_requirements(want_luid)) {
-		if (dxr::pack_luid(d3d_device->GetAdapterLuid()) != want_luid) {
-			// The runtime may still cope (it copies across adapters on hybrid
-			// laptops), so this is not fatal. Godot's --gpu-index picks the GPU.
-			dxr::log_warn("Godot renders on a different GPU than the one the runtime asks for.");
-		}
+	if (session.get_d3d12_requirements(want_luid) && want_luid != 0 && want_luid != godot_luid) {
+		// The image would cross adapters. In the Unity plugin that presented
+		// black while the session looked healthy (displayxr-unity #240), so
+		// the session is not started (as there, #241).
+		dxr::log_error("Godot renders on another GPU than the one the runtime uses, so nothing would reach the 3D display; continuing in 2D. ",
+				"Run Godot on the runtime's GPU (Windows Settings > System > Display > Graphics, or --gpu-index), ",
+				"or point the runtime at Godot's GPU with DXR_D3D_FORCE_GPU.");
+		teardown();
+		return false;
 	}
 #endif
 

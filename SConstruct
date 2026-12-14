@@ -24,7 +24,7 @@ if env["platform"] != "windows":
 
 env.Append(CPPPATH=["src/", "src/thirdparty/"])
 env.Append(CPPDEFINES=["XR_NO_PROTOTYPES", "WIN32_LEAN_AND_MEAN", "NOMINMAX"])
-env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32"])
+env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32"])
 
 sources = Glob("src/*.cpp")
 
