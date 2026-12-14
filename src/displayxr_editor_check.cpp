@@ -410,6 +410,10 @@ Finding check_main_scene(const Context &p_context) {
 struct PlainUi {
 	PackedStringArray layers; // CanvasLayers that are not DisplayXRWindowUI
 	PackedStringArray controls; // Controls on the root canvas
+	// visible as a scene sets it, by path from the main scene, also on a node
+	// inside an instance (which that instance's scan then reads). The
+	// outermost scene's value wins, as when Godot instances them.
+	Dictionary visible;
 };
 
 // A SceneState path ("." for the root, "./A/B", or "A/B" for a node added
@@ -444,14 +448,18 @@ StringName node_type(const Ref<SceneState> &p_state, int32_t p_node, int p_depth
 
 // The class of the node at p_path (scene_path form) in p_state, looking
 // into instanced scenes for nodes this scene does not list itself (an
-// instance's own children). Empty if unknown.
+// instance's own children) or lists without a class (an instance's child
+// whose properties this scene changes). Empty if unknown.
 StringName type_in_scene(const Ref<SceneState> &p_state, const Dictionary &p_index, const String &p_path, int p_depth) {
 	if (p_state.is_null() || p_depth > 16) {
 		return StringName();
 	}
 	const Variant found = p_index.get(p_path, Variant());
 	if (found.get_type() == Variant::INT) {
-		return node_type(p_state, (int32_t)(int64_t)found, p_depth);
+		const StringName type = node_type(p_state, (int32_t)(int64_t)found, p_depth);
+		if (type != StringName()) {
+			return type;
+		}
 	}
 	// The deepest instanced node above p_path, then the rest of the path in
 	// its scene.
@@ -461,8 +469,12 @@ StringName type_in_scene(const Ref<SceneState> &p_state, const Dictionary &p_ind
 		if (above.get_type() != Variant::INT) {
 			continue;
 		}
-		const Ref<PackedScene> instance = p_state->get_node_instance((int32_t)(int64_t)above);
+		const int32_t node = (int32_t)(int64_t)above;
+		const Ref<PackedScene> instance = p_state->get_node_instance(node);
 		if (instance.is_null()) {
+			if (p_state->get_node_type(node) == StringName()) {
+				continue; // an instance's child listed for its changes
+			}
 			return StringName(); // a plain node that does not list this child
 		}
 		const Ref<SceneState> inner = instance->get_state();
@@ -487,9 +499,24 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 	};
 	const Dictionary index = index_scene(p_state);
 	const int32_t count = p_state->get_node_count();
+	auto full_path = [&](int32_t p_node) {
+		const String local = scene_path(String(p_state->get_node_path(p_node)));
+		return local.is_empty() ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
+	};
+	// The visible values this scene sets, before any instance in it is
+	// scanned (an instance's changed child is listed after the instance).
 	for (int32_t i = 0; i < count; i++) {
-		const String local = scene_path(String(p_state->get_node_path(i)));
-		const String path = local.is_empty() ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
+		for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
+			if (p_state->get_node_property_name(i, j) == StringName("visible")) {
+				const String path = full_path(i);
+				if (!r_ui.visible.has(path)) {
+					r_ui.visible[path] = (bool)p_state->get_node_property_value(i, j);
+				}
+			}
+		}
+	}
+	for (int32_t i = 0; i < count; i++) {
+		const String path = full_path(i);
 		const String shown = path.is_empty() ? String(p_state->get_node_name(i)) : path;
 		// Off the root canvas: a CanvasLayer (its own canvas) or a Viewport
 		// (SubViewport, Window: its own canvas too) among this node's
@@ -507,14 +534,8 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 				}
 			}
 		}
-		// Properties this scene sets on the node, on an instance too.
-		bool visible = true;
-		for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
-			if (p_state->get_node_property_name(i, j) == StringName("visible")) {
-				visible = p_state->get_node_property_value(i, j);
-			}
-		}
-		if (!visible) {
+		// Hidden by this scene or an outer one (on an instance too).
+		if (!(bool)r_ui.visible.get(path, true)) {
 			continue;
 		}
 		if (p_state->get_node_type(i) == StringName()) {
