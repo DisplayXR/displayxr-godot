@@ -163,6 +163,11 @@ void DisplayXRFeatures::begin_frame() {
 }
 
 void DisplayXRFeatures::before_locate(XrViewLocateInfo &r_locate, XrViewState &r_state) {
+	// On Godot's OpenXR module: its play space, the space of the views Godot
+	// submits, whatever else is chained (the cursor must not move them).
+	if (locate_space != XR_NULL_HANDLE) {
+		r_locate.space = locate_space;
+	}
 	// The zone right in front of the rig, as on Godot's own locate.
 	r_locate.next = zone.chain_locate(own_locate_zone, r_locate.next);
 
@@ -215,9 +220,6 @@ void DisplayXRFeatures::before_locate(XrViewLocateInfo &r_locate, XrViewState &r
 				source = dxr::CursorDepthChain::SOURCE_MEASURED;
 			}
 		}
-	}
-	if (locate_space != XR_NULL_HANDLE) {
-		r_locate.space = locate_space;
 	}
 	cursor_chain.chain(r_locate, r_state, spec, uv, source, has_content, nearest, req.cursor_margin);
 	cursor_requested = true;
