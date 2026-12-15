@@ -18,6 +18,8 @@ extends Node
 ##      the mouse is moved to the window centre, the runtime must draw the
 ##      cursor (state LIFTED, cursor_depth_shown_changed(true), OS cursor
 ##      hidden). Turned off: OS cursor back, cursor_depth_shown_changed(false).
+##      Skipped, and said so, when the runtime reports both eyes at one point
+##      (nobody in front of a tracked display): the cursor stays on the glass.
 ##
 ## Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start.
 
@@ -34,6 +36,7 @@ var zone_pixels := Rect2()
 var zone_clicks := 0
 var shown_events := PackedStringArray()
 var cursor_at := Vector2()
+var cursor_skipped := false
 
 
 func _ready() -> void:
@@ -170,10 +173,23 @@ func step_cursor_on() -> void:
 	get_viewport().warp_mouse(centre)
 
 
+# Both tracked eyes at one point (within 1 cm; eyes are 5 cm or more apart):
+# nobody is in front of the display, so the views have no disparity and the
+# cursor is not lifted.
+func eyes_coincide() -> bool:
+	var eyes := xr.get_physical_eye_positions()
+	return eyes.size() == 2 and eyes[0].distance_to(eyes[1]) < 0.01
+
+
 func step_cursor_check() -> void:
 	var state := xr.get_cursor_depth_state()
 	var rays := xr.get_cursor_depth_footprint_rays()
 	print("FEATURES: cursor state ", state, ", ", rays.size() / 2, " footprint rays, mouse mode ", Input.mouse_mode, ", shown events ", shown_events)
+	if state != DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED and eyes_coincide():
+		cursor_skipped = true
+		print("FEATURES: SKIPPED the depth cursor checks: the runtime reports both eyes at one point ", xr.get_physical_eye_positions(), " (nobody in front of the display?)")
+		xr.set_cursor_depth_enabled(false)
+		return
 	if state == DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED:
 		failures.append("the runtime does not support the depth cursor")
 	elif state != DisplayXRInterface.CURSOR_DEPTH_LIFTED:
@@ -192,6 +208,8 @@ func step_cursor_off() -> void:
 		failures.append("cursor state %d after turning it off" % xr.get_cursor_depth_state())
 	if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
 		failures.append("the OS cursor did not come back")
+	if cursor_skipped:
+		return
 	if shown_events.is_empty() or shown_events[shown_events.size() - 1] != "false":
 		failures.append("no cursor_depth_shown_changed(false) at the end")
 
