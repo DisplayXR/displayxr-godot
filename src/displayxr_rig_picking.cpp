@@ -10,6 +10,7 @@
 #include "displayxr_rig.h"
 
 #include "displayxr_interface.h"
+#include "dxr_settings.h"
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/input.hpp>
@@ -19,7 +20,9 @@
 #include <godot_cpp/classes/input_event_screen_drag.hpp>
 #include <godot_cpp/classes/input_event_screen_touch.hpp>
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
+#include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/viewport.hpp>
+#include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/world3d.hpp>
 #include <godot_cpp/core/object.hpp>
 
@@ -184,12 +187,18 @@ void DisplayXRRig::update_picking_takeover() {
 		return;
 	}
 	Viewport *viewport = get_viewport();
-	if (viewport->get_physics_object_picking()) {
-		viewport->set_physics_object_picking(false);
-		viewport->set_meta(PICKING_META, true);
-	} else if (!viewport->has_meta(PICKING_META)) {
-		return; // the project keeps object picking off
+	// Godot turns the main viewport's picking off for good the first time it
+	// picks in stereo, which can be before a rig takes over (a script that
+	// starts DisplayXR itself): there the project setting says whether the
+	// game picks. Other viewports have only their own flag.
+	const bool root = viewport == get_tree()->get_root();
+	const bool wanted_by_game = viewport->get_physics_object_picking() || viewport->has_meta(PICKING_META) ||
+			(root && (bool)dxr::get_setting("physics/common/enable_object_picking", true));
+	if (!wanted_by_game) {
+		return; // the game keeps object picking off
 	}
+	viewport->set_physics_object_picking(false);
+	viewport->set_meta(PICKING_META, true);
 	picking_taken = true;
 	if (ray_query.is_null()) {
 		ray_query.instantiate();
