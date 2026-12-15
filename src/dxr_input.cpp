@@ -123,7 +123,7 @@ void Input::start_hand_tracking(const Session &p_session, uint32_t p_view_rig_ve
 	hands_rig_chained = p_view_rig_version >= VIEW_RIG_HAND_JOINTS_SPEC;
 	if (!hands_rig_chained) {
 		log_warn("hand tracking: ", XR_DXR_VIEW_RIG_EXTENSION_NAME, " spec ", (int64_t)p_view_rig_version, " cannot place the joints in the rig frame (spec ",
-				(int64_t)VIEW_RIG_HAND_JOINTS_SPEC, " or later), so they stay in LOCAL metres. Update DisplayXR.");
+				(int64_t)VIEW_RIG_HAND_JOINTS_SPEC, " or later), so they come in LOCAL metres, relative to the XROrigin3D as on Godot's OpenXR module. Update DisplayXR.");
 	} else if (p_view_rig_version < VIEW_RIG_CAMERA_HAND_JOINTS_SPEC) {
 		log_info("hand tracking: joints in the rig frame (", XR_DXR_VIEW_RIG_EXTENSION_NAME, " spec ",
 				(int64_t)p_view_rig_version, "); under a DisplayXRCamera they need spec ", (int64_t)VIEW_RIG_CAMERA_HAND_JOINTS_SPEC,

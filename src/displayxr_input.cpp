@@ -205,9 +205,12 @@ void DisplayXRInput::publish() {
 			}
 		}
 	}
+	// Joints a runtime could not put in the rig frame are LOCAL-space metres:
+	// published as Godot's OpenXR module would, relative to the XROrigin3D.
+	const bool hands_in_rig = input.get_frame().hands_in_rig_frame;
 	for (int h = 0; h < 2; h++) {
 		publish_controller(h, to_tracker, inv_world_scale);
-		publish_hand(h, to_tracker, inv_world_scale);
+		publish_hand(h, hands_in_rig ? to_tracker : Transform3D(), hands_in_rig ? inv_world_scale : (real_t)1.0);
 	}
 }
 
@@ -329,7 +332,7 @@ void DisplayXRInput::publish_hand(int p_hand, const Transform3D &p_to_tracker, r
 		if (joint == XR_HAND_JOINT_PALM_EXT) {
 			if (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) {
 				tracker->set_has_tracking_data(true);
-				tracker->set_pose(names.pose_default, t, linear, angular, XRPose::XR_TRACKING_CONFIDENCE_HIGH);
+				tracker->set_pose(names.pose_default, t, linear, angular, confidence_of(location.locationFlags));
 			} else {
 				tracker->set_has_tracking_data(false);
 				tracker->invalidate_pose(names.pose_default);
