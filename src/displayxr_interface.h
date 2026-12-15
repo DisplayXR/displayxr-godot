@@ -228,6 +228,7 @@ private:
 	// back out. A value the game sets meanwhile becomes its own; the game's
 	// values are put back when XR stops.
 	void update_root_3d_scale(bool p_active);
+	void update_root_screen_aa(bool p_active);
 	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
 	// not draw into stereo views (not DisplayXRWindowUI).
 	void log_plain_ui() const;
@@ -314,6 +315,13 @@ private:
 	Viewport::Scaling3DMode scale_3d_mode_applied = Viewport::SCALING_3D_MODE_BILINEAR;
 	float mip_bias_base = 0.0f; // the game's own Viewport.texture_mipmap_bias
 	float mip_bias_applied = 0.0f; // the bias last set by the plugin
+	bool upscaler_replaced_logged = false; // once per session
+	// The root's screen-space AA: the game's own, and FXAA in place of its
+	// SMAA while the views render in stereo (update_root_screen_aa()).
+	bool screen_aa_set = false;
+	Viewport::ScreenSpaceAA screen_aa_base = Viewport::SCREEN_SPACE_AA_DISABLED;
+	Viewport::ScreenSpaceAA screen_aa_applied = Viewport::SCREEN_SPACE_AA_DISABLED;
+	bool smaa_replaced_logged = false; // once per session
 	// Viewport.scaling_3d_scale's range.
 	static constexpr float MIN_SCALE_3D = 0.1f;
 	static constexpr float MAX_SCALE_3D = 2.0f;

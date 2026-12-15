@@ -89,6 +89,11 @@ First version.
   `get_display_info().render_size` is the render target (the window's size),
   no longer the view size: the 3D scene renders at `render_size` times the
   root's `scaling_3d_scale`.
+- While the views render in stereo, the root's FSR 1 or MetalFX spatial
+  scaling becomes bilinear and its SMAA becomes FXAA: Godot 4.8 writes their
+  output to the render target's own texture, not to the XR image, so the
+  views came out black or cropped. The game's settings come back in 2D and
+  when DisplayXR stops.
 - Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`
   that is not a `DisplayXRWindowUI`, `Control`s and `Node2D`s on the root
   canvas): a

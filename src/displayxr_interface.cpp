@@ -345,6 +345,7 @@ void DisplayXRInterface::_uninitialize() {
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
 	update_root_3d_scale(false);
+	update_root_screen_aa(false);
 	features.detach(initialized);
 	if (openxr_module) {
 		// Godot's session goes on without DisplayXR: the wrapper stops
@@ -396,6 +397,8 @@ void DisplayXRInterface::teardown() {
 	frame_views.clear();
 	signalled_eye_tracking = false;
 	plain_ui_checked = false;
+	upscaler_replaced_logged = false;
+	smaa_replaced_logged = false;
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	stopped_since_ms = -1;
 	mode_switch.reset();
@@ -795,7 +798,19 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 	const float current = root->get_scaling_3d_scale();
 	const Viewport::Scaling3DMode current_mode = root->get_scaling_3d_mode();
 	const float current_bias = root->get_texture_mipmap_bias();
-	if (p_active && keep_2d_size && !openxr_module && root->is_using_xr()) {
+	const bool root_xr = p_active && root->is_using_xr();
+	// keep_2d_size: the own session renders the 3D scene at the view size.
+	const bool keep_size = root_xr && keep_2d_size && !openxr_module;
+	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) write each view
+	// to the render target's own texture, not to the XR image: in stereo the
+	// views come out black on the own session and cropped on the OpenXR
+	// module. Bilinear while the views render in stereo; the game's mode is
+	// back in 2D (the own session's one view) and when DisplayXR stops.
+	const Viewport::Scaling3DMode game_mode = (scale_3d_set && current_mode == scale_3d_mode_applied) ? scale_3d_mode_base : current_mode;
+	const bool stereo = openxr_module || view_count > 1;
+	const bool spatial_upscaler = game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL;
+	const bool replace_upscaler = root_xr && stereo && spatial_upscaler;
+	if (keep_size || replace_upscaler) {
 		if (!scale_3d_set) {
 			scale_3d_base = current;
 			scale_3d_mode_base = current_mode;
@@ -813,12 +828,21 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 				mip_bias_base = current_bias;
 			}
 		}
-		const float wanted = std::clamp(scale_3d_base * render_scale_3d, MIN_SCALE_3D, MAX_SCALE_3D);
+		const float factor = keep_size ? render_scale_3d : 1.0f;
+		const float wanted = std::clamp(scale_3d_base * factor, MIN_SCALE_3D, MAX_SCALE_3D);
 		// Godot's default bilinear scaling, by a whole factor: nearest instead.
 		// The runtime scales the target back down to the view, which then gets
 		// the rendered pixels unchanged; bilinear both ways would soften them.
-		const bool nearest = render_exact_3d && render_scale_3d < 1.0f && scale_3d_base == 1.0f && scale_3d_mode_base == Viewport::SCALING_3D_MODE_BILINEAR;
-		const Viewport::Scaling3DMode wanted_mode = nearest ? Viewport::SCALING_3D_MODE_NEAREST : scale_3d_mode_base;
+		const bool nearest = keep_size && render_exact_3d && factor < 1.0f && scale_3d_base == 1.0f && scale_3d_mode_base == Viewport::SCALING_3D_MODE_BILINEAR;
+		Viewport::Scaling3DMode wanted_mode = nearest ? Viewport::SCALING_3D_MODE_NEAREST : scale_3d_mode_base;
+		if (replace_upscaler) {
+			wanted_mode = Viewport::SCALING_3D_MODE_BILINEAR;
+			if (!upscaler_replaced_logged) {
+				upscaler_replaced_logged = true;
+				dxr::log_warn("Godot 4.8's ", scale_3d_mode_base == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
+						" scaling does not render stereo views: bilinear while the views render in stereo.");
+			}
+		}
 		if (wanted_mode != current_mode) {
 			root->set_scaling_3d_mode(wanted_mode);
 		}
@@ -846,6 +870,39 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 		}
 		if (current_bias == mip_bias_applied) {
 			root->set_texture_mipmap_bias(mip_bias_base);
+		}
+	}
+}
+
+void DisplayXRInterface::update_root_screen_aa(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	// Godot 4.8's SMAA, like the spatial upscalers, writes each view to the
+	// render target's own texture, not to the XR image: where the 3D scene
+	// renders at the target's size, stereo views come out black. FXAA while
+	// the views render in stereo; the game's SMAA is back in 2D (the own
+	// session's one view) and when DisplayXR stops.
+	const Viewport::ScreenSpaceAA current = root->get_screen_space_aa();
+	const Viewport::ScreenSpaceAA game_aa = (screen_aa_set && current == screen_aa_applied) ? screen_aa_base : current;
+	const bool stereo = openxr_module || view_count > 1;
+	if (p_active && root->is_using_xr() && stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
+		screen_aa_base = game_aa;
+		screen_aa_set = true;
+		screen_aa_applied = Viewport::SCREEN_SPACE_AA_FXAA;
+		if (current != screen_aa_applied) {
+			root->set_screen_space_aa(screen_aa_applied);
+		}
+		if (!smaa_replaced_logged) {
+			smaa_replaced_logged = true;
+			dxr::log_warn("Godot 4.8's SMAA can leave stereo views black: FXAA while the views render in stereo.");
+		}
+	} else if (screen_aa_set) {
+		screen_aa_set = false;
+		if (current == screen_aa_applied) {
+			root->set_screen_space_aa(screen_aa_base);
 		}
 	}
 }
@@ -916,6 +973,7 @@ void DisplayXRInterface::_process() {
 	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
 	update_root_3d_scale(true);
+	update_root_screen_aa(true);
 	// Once per session, at the first stereo frame (the own session draws 2D
 	// in its 2D mode; Godot's OpenXR module always renders both views).
 	if (!plain_ui_checked && (openxr_module || (view_count > 1 && swapchain.is_valid()))) {
