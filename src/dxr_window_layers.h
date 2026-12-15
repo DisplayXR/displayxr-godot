@@ -61,6 +61,11 @@ using LayerSwapchainFactory = std::function<std::unique_ptr<LayerSwapchain>(uint
 // A one-layer 8-bit RGBA swapchain on p_session for Godot's graphics API.
 std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height);
 
+// Blocks until the GPU has run everything Godot submitted on its rendering
+// device (or GL context), so layer swapchain images can be destroyed: their
+// last copy may still be in flight. Does nothing where it cannot wait.
+void wait_gpu_idle(GraphicsApi p_api);
+
 // What a DisplayXRWindowUI (or DisplayXRLocal2D) hands over each frame.
 struct WindowLayerSource {
 	enum Kind {

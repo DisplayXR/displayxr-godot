@@ -4,16 +4,20 @@
 #include "dxr_window_layers.h"
 
 #include "dxr_session.h"
+#include "dxr_swapchain_d3d12.h"
 
 #include <algorithm>
 
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 
 using namespace godot;
 
 #ifdef _WIN32
 #include "dxr_d3d12.h" // last: windows.h, for wglGetProcAddress
+#else
+#include <dlfcn.h>
 #endif
 
 namespace dxr {
@@ -93,6 +97,9 @@ public:
 			release();
 		}
 		if (RenderingDevice *rd = RenderingServer::get_singleton()->get_rendering_device()) {
+			for (const RID &rid : rd_framebuffers) {
+				rd->free_rid(rid);
+			}
 			for (const RID &rid : rd_images) {
 				rd->free_rid(rid); // Godot's view only; the runtime owns the image
 			}
@@ -144,7 +151,17 @@ public:
 		if (!rd || !source.is_valid() || index >= rd_images.size()) {
 			return false;
 		}
-		return rd->texture_copy(source, rd_images[index], Vector3(), Vector3(), Vector3((real_t)size.x, (real_t)size.y, 1), 0, 0, 0, 0) == OK;
+		if (rd->texture_copy(source, rd_images[index], Vector3(), Vector3(), Vector3((real_t)size.x, (real_t)size.y, 1), 0, 0, 0, 0) != OK) {
+			return false;
+		}
+		// The runtime takes the image back as a colour target
+		// (COLOR_ATTACHMENT_OPTIMAL / RENDER_TARGET), but the copy leaves it
+		// a copy destination. An empty pass that loads and stores it makes
+		// Godot's render graph put it back, with the barrier that also makes
+		// the copy visible, as Godot's own OpenXR images end every frame.
+		rd->draw_list_begin(rd_framebuffers[index]);
+		rd->draw_list_end();
+		return true;
 	}
 
 	void release() override {
@@ -179,6 +196,7 @@ private:
 	XrSwapchain handle = XR_NULL_HANDLE;
 	Vector2i size;
 	std::vector<RID> rd_images; // D3D12, Vulkan
+	std::vector<RID> rd_framebuffers; // one per image, for the layout pass
 	std::vector<uint32_t> gl_images; // OpenGL
 	uint32_t index = 0;
 	bool acquired = false;
@@ -284,6 +302,13 @@ bool XrLayerSwapchain::create(const Session &p_session, GraphicsApi p_api, uint3
 				return false;
 			}
 			rd_images.push_back(rid);
+			TypedArray<RID> attachments;
+			attachments.push_back(rid);
+			const RID framebuffer = rd->framebuffer_create(attachments);
+			if (!framebuffer.is_valid()) {
+				return false;
+			}
+			rd_framebuffers.push_back(framebuffer);
 		}
 	}
 	log_info("window UI swapchain ", (int64_t)p_width, "x", (int64_t)p_height, ", format ", format->native);
@@ -291,6 +316,63 @@ bool XrLayerSwapchain::create(const Session &p_session, GraphicsApi p_api, uint3
 }
 
 } // namespace
+
+void wait_gpu_idle(GraphicsApi p_api) {
+	if (p_api == GraphicsApi::OPENGL) {
+#ifdef _WIN32
+		using PFN_glFinish = void(WINAPI *)();
+		HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+		if (auto finish = gl ? reinterpret_cast<PFN_glFinish>(GetProcAddress(gl, "glFinish")) : nullptr) {
+			finish(); // on the GL context current on this (the render) thread
+		}
+#endif
+		return; // window UI layers copy only with WGL
+	}
+	RenderingDevice *rd = RenderingServer::get_singleton()->get_rendering_device();
+	if (!rd) {
+		return;
+	}
+	void *device = (void *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0);
+	if (!device) {
+		return;
+	}
+	if (p_api == GraphicsApi::D3D12) {
+		wait_queue_idle((ID3D12Device *)device,
+				(ID3D12CommandQueue *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
+		return;
+	}
+	// Vulkan: through the loader Godot loaded, so the runtime's layers see it.
+	using PFN_vkDeviceWaitIdle = int32_t(XRAPI_PTR *)(void *);
+	PFN_vkDeviceWaitIdle wait_idle = nullptr;
+#if defined(_WIN32)
+	if (HMODULE vulkan = GetModuleHandleW(L"vulkan-1.dll")) {
+		wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(GetProcAddress(vulkan, "vkDeviceWaitIdle"));
+	}
+#else
+#if defined(__ANDROID__)
+	const char *const names[] = { "libvulkan.so" };
+#elif defined(__APPLE__)
+	const char *const names[] = { "libvulkan.1.dylib", "libMoltenVK.dylib" };
+#else
+	const char *const names[] = { "libvulkan.so.1", "libvulkan.so" };
+#endif
+	for (const char *name : names) {
+		if (void *vulkan = dlopen(name, RTLD_NOW | RTLD_NOLOAD)) {
+			wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(dlsym(vulkan, "vkDeviceWaitIdle"));
+			dlclose(vulkan); // drops only the reference RTLD_NOLOAD took
+			if (wait_idle) {
+				break;
+			}
+		}
+	}
+	if (!wait_idle) {
+		wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(dlsym(RTLD_DEFAULT, "vkDeviceWaitIdle"));
+	}
+#endif
+	if (wait_idle) {
+		wait_idle(device);
+	}
+}
 
 std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height) {
 	auto swapchain = std::make_unique<XrLayerSwapchain>();

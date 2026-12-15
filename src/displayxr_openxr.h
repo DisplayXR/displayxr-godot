@@ -139,6 +139,7 @@ private:
 	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame
 	bool layer_provider = false; // registered with Godot's OpenXR module
 	bool layer_format_picked = false;
+	dxr::GraphicsApi layer_api = dxr::GraphicsApi::VULKAN; // once a factory is set
 };
 
 } // namespace godot

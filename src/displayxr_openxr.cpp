@@ -194,6 +194,7 @@ void DisplayXROpenXRExtension::pick_window_layer_format() {
 		dxr::log_warn("window UI layers do not support the ", driver, " driver; DisplayXRWindowUI is not shown in 3D.");
 		return;
 	}
+	layer_api = api;
 	window_layers.set_factory([this, api](uint32_t p_width, uint32_t p_height) {
 		return dxr::make_layer_swapchain(session, api, p_width, p_height);
 	});
@@ -204,11 +205,19 @@ void DisplayXROpenXRExtension::stop_window_layers() {
 		get_openxr_api()->unregister_composition_layer_provider(this);
 		layer_provider = false;
 	}
+	if (window_layers.has_factory()) {
+		// Godot does not wait for the GPU before xrDestroySession: the last
+		// frames' copies into the layer images may still run.
+		dxr::wait_gpu_idle(layer_api);
+	}
 	window_layers.clear();
 	window_layers.set_factory(nullptr);
 }
 
 void DisplayXROpenXRExtension::_on_pre_render() {
+	// Normally released in _get_composition_layer_count(); this catches a
+	// frame that drew the layers but never asked for them.
+	window_layers.release();
 	window_layers.begin_frame();
 }
 
@@ -223,11 +232,16 @@ void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_viewport) {
 	} else {
 		layer_sources.clear();
 	}
+	// The images stay acquired until Godot has submitted this frame's GPU
+	// work (the copies are only recorded here).
 	window_layers.render(layer_sources);
-	window_layers.release();
 }
 
 int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
+	// Godot asks after it submitted the frame (RenderingDevice::swap_buffers)
+	// and before xrEndFrame, which needs the images released. It may ask more
+	// than once a frame; release() is then a no-op.
+	window_layers.release();
 	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
 
