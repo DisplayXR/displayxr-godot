@@ -754,11 +754,7 @@ void DisplayXRInterface::update_mode_switch() {
 		// restores it on the next frame shown), 1 in 3D, eased in.
 		DisplayServer *ds = DisplayServer::get_singleton();
 		const bool minimized = ds && ds->window_get_mode() == DisplayServer::WINDOW_MODE_MINIMIZED;
-		// Without an active mode (a runtime without a mode table, which
-		// switches the hardware only) the 3D in effect is the last switch's.
-		const dxr::RenderingMode *mode = active_session().get_active_mode();
-		const bool in_3d = mode ? (mode->hardware_3d && mode->view_count >= 2) : mode_switch.get_target_3d();
-		if (!in_3d || minimized) {
+		if (!is_display_3d() || minimized) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}
@@ -1220,8 +1216,14 @@ bool DisplayXRInterface::is_session_running() const {
 }
 
 bool DisplayXRInterface::is_display_3d() const {
+	// The 3D in effect. Without an active mode (a runtime without a mode
+	// table, which switches the hardware only) it is the last switch's, so
+	// request_display_mode() and update_mode_switch() see the same.
 	const dxr::RenderingMode *m = active_session().get_active_mode();
-	return m && m->hardware_3d && m->view_count >= 2;
+	if (m) {
+		return m->hardware_3d && m->view_count >= 2;
+	}
+	return is_session_running() && mode_switch.get_target_3d();
 }
 
 void DisplayXRInterface::call_when_running(const Callable &p_callable) {

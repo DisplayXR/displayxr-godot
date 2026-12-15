@@ -135,7 +135,7 @@
 		<method name="is_display_3d" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] while the display's active rendering mode is a 3D mode with two or more views.
+				Returns [code]true[/code] while the display's active rendering mode is a 3D mode with two or more views. On a runtime without a mode table, which switches only the display hardware, returns whether the last switch went to 3D (3D at the start).
 			</description>
 		</method>
 		<method name="is_display_zone_active" qualifiers="const">

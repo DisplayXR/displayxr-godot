@@ -99,6 +99,8 @@ void ModeSwitch::snap(float p_factor) {
 }
 
 void ModeSwitch::reset() {
+	// A new session starts in 3D.
+	target_3d = true;
 	snap(1.0f);
 }
 
