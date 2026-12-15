@@ -6,7 +6,12 @@ camera nodes, in the same shape as the DisplayXR Unity and Unreal plugins.
 
 **Status:** first version. Godot 4.8 or later on Windows: on Godot's OpenXR
 module (Vulkan, Direct3D 12 or OpenGL) or on the plugin's own session
-(Direct3D 12).
+(Direct3D 12). Linux, macOS and Android builds run on Godot's OpenXR module
+and are not tried on a 3D display yet.
+
+New to the plugin? [docs/QuickStart.md](docs/QuickStart.md) goes from an
+empty project to 3D in six steps, and lists where the logs are and what the
+common log lines mean.
 
 ## Contents
 
@@ -23,6 +28,7 @@ module (Vulkan, Direct3D 12 or OpenGL) or on the plugin's own session
 - [Hands and controllers](#hands-and-controllers)
 - [Stereo shaders](#stereo-shaders)
 - [Exporting for the DisplayXR shell](#exporting-for-the-displayxr-shell)
+- [Exporting for Android](#exporting-for-android)
 - [Project settings](#project-settings)
 - [Sample project](#sample-project)
 - [Running without a 3D display](#running-without-a-3d-display)
@@ -75,9 +81,12 @@ does. See [docs/Architecture.md](docs/Architecture.md).
 ## Requirements
 
 - Godot 4.8 or later (the XR camera API the plugin uses is new in 4.8).
-- Windows 10/11, 64-bit.
-- With Godot's OpenXR module on: Forward+ or Mobile on Vulkan or Direct3D 12,
-  or Compatibility. With it off: Forward+ or Mobile on Direct3D 12.
+- Windows 10/11, 64-bit. Also built for Linux x86_64, macOS 11 or later
+  and Android arm64 (Godot's OpenXR module only; see
+  [Limitations](#limitations)).
+- With Godot's OpenXR module on: Forward+ or Mobile on Vulkan or Direct3D 12
+  (Metal on macOS), or Compatibility (not on macOS). With it off: Forward+ or
+  Mobile on Direct3D 12.
 - The DisplayXR runtime installed and set as the active OpenXR runtime
   (see [displayxr-runtime](https://github.com/DisplayXR/displayxr-runtime)).
 
@@ -95,16 +104,24 @@ python -m SCons target=template_debug
 python -m SCons target=template_release
 ```
 
-The DLLs land in `project/addons/displayxr/bin/`. Linux and Android build the
-same way (`platform=linux` or `platform=android arch=arm64`; Android needs
-`ANDROID_HOME` and an NDK, `ndk_version=...`). `godot-cpp` is a submodule
+The DLLs land in `project/addons/displayxr/bin/`. Linux, macOS and Android
+build the same way (`platform=linux`, `platform=macos` on a Mac, which makes
+a universal `.framework` for macOS 11 or later, or `platform=android
+arch=arm64`; Android needs `ANDROID_HOME` and an NDK, `ndk_version=...`). `godot-cpp` is a submodule
 pinned to `10.0.0-stable`; it is built against `api/extension_api-4-8.json`,
 the API dump of Godot 4.8 (`godot --dump-extension-api`).
 
 ## Adding the plugin to a project
 
-1. Copy `project/addons/displayxr/` (with the built DLLs in `bin/`) into your
-   project's `addons/` folder.
+1. Download `displayxr-godot-<version>.zip` from the repository's
+   [Releases](https://github.com/DisplayXR/displayxr-godot/releases) and
+   unzip it into your project's folder, so the plugin lands in
+   `addons/displayxr/` (the Windows libraries are signed). Or build it (see
+   [Building](#building)) and copy `project/addons/displayxr/`, with the
+   libraries in `bin/`, into your project's `addons/` folder.
+   On macOS the `.framework` is neither signed nor notarized, so Gatekeeper
+   blocks it in a downloaded zip: in the project's folder run
+   `xattr -dr com.apple.quarantine addons/displayxr` once after unzipping.
 2. In **Project Settings**:
    - *XR > Shaders > Enabled*: on (Godot compiles its multiview shaders only
      with this on).
@@ -279,12 +296,31 @@ DisplayXR stops.
   keeps one size for the session, so the 2D units stay put across a 2D/3D
   switch. Godot renders only a region of it per view: the view size of the
   display mode, or of the display zone (`get_display_info().render_size`).
-- On the plugin's own session it is the view size of the display mode: the
-  window in 2D, half of it in 3D on a display with two views side by side.
-  Controls with a fixed size then show larger in 3D than in 2D, and change
-  size at each switch. Anchor them, or scale them from the viewport's size.
-  A display zone does not change it: the runtime scales the views into the
-  zone.
+- On the plugin's own session it is the window's size in every display
+  mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
+  their size when the display switches between 2D and 3D. In 3D the 3D scene
+  renders at the view size of the mode (at most the window's) through the
+  root viewport's 3D resolution scale (the game's own `scaling_3d_scale`
+  times the view's share of the window), and Godot scales it up into the
+  render target. When the window is a
+  whole multiple of the view (half of it on a display with two views side by
+  side), Godot's default bilinear scaling is swapped for nearest: the runtime
+  scales the target back down to the view, so the views get the rendered
+  pixels unchanged. Godot's automatic texture mipmap bias for that scale is
+  taken back out, so textures look as they would at the view size. The
+  plugin sets these in the rendering server only: the root viewport's
+  properties keep the game's values, a value the game changes applies at
+  once (combined as above in 3D), and `get_display_info().render_3d` reports
+  what Godot renders with. In 2D and when DisplayXR stops the game's own
+  settings render again. With the setting off the render target is the view size,
+  and fixed-size Controls show larger in 3D than in 2D and change size at
+  each switch. A display zone does not change the render target: the runtime
+  scales the views into the zone.
+
+  The setting costs video memory, not frame time: the render target and the
+  swapchain images behind it are the window's size rather than the view's.
+  On an 8K display (a 7680x4320 window, 3840x2160 views) that is about
+  760 MiB more. On a GPU with little memory, turn it off.
 
 The zone's rect is in window pixels and a `DisplayXRLocal2D` rect in
 fractions of the window, so both stay put on the screen when the units
@@ -323,9 +359,10 @@ changes anything by itself.
 | Game window on the 3D display | `displayxr/window/move_to_display` or `fullscreen_on_display` off (a note). |
 | Per-monitor DPI awareness | `displayxr/window/per_monitor_dpi_aware` off. |
 | Rig in the main scene | The main scene has no rig node, a rig node outside an `XROrigin3D`, or only rigs with `auto_start` off. Fix opens the main scene and adds a camera-centric rig; save the scene to keep it. |
+| 2D UI in 3D | The main scene (with its instanced scenes) has a visible `CanvasLayer` that is not a `DisplayXRWindowUI` (and draws in the main viewport, no `custom_viewport`), or `Control`s or `Node2D`s on the root canvas: Godot draws no 2D into the stereo views, so they are not shown while 3D runs. A `SubViewportContainer` that shows a rig's `SubViewport` is not counted. |
 | Physics object picking | Off (a note: `CollisionObject3D` mouse events need it). |
-| Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux or Android when the project has an export preset for them. |
-| Linux and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`. |
+| Plugin libraries | A library in `displayxr.gdextension` is not built: Windows debug and release, and Linux, macOS or Android when the project has an export preset for them. |
+| Linux, macOS and Android exports | The OpenXR module is off (the only path there), or an Android preset exports another ABI than `arm64-v8a`, has *XR Mode* Regular (a warning: that export runs in 2D), or with *XR Mode* OpenXR does not use a Gradle build or, with the client library, exports with a Min SDK under 29. A note when an OpenXR Android preset exists and the client library is not in `addons/displayxr/android/` (see [Exporting for Android](#exporting-for-android)). |
 | App manifest ID | `displayxr/app_manifest/id` is not a valid id. |
 | DisplayXR runtime on this machine | The active OpenXR runtime is not DisplayXR (a note; **Open** goes to the runtime's download page). |
 
@@ -350,6 +387,7 @@ func _ready() -> void:
 | Method | Returns |
 |---|---|
 | `DisplayXRInterface.is_runtime_available()` | Static: `true` if a DisplayXR runtime is installed and active. |
+| `DisplayXRInterface.get_plugin_version()` | Static: the plugin's version, e.g. `"0.1.0"` (also in the log line when DisplayXR starts). |
 | `is_session_running()` | `true` while the OpenXR session runs. |
 | `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |
@@ -379,8 +417,9 @@ func _ready() -> void:
 | `eye_tracking_modes` | `PackedStringArray`: `"managed"`, `"manual"`, or empty if the display has no eye tracking. |
 | `default_eye_tracking_mode` | The mode the display starts in (only with eye tracking). |
 | `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime. |
-| `render_size`, `view_count` | What Godot renders now (per view). |
+| `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `render_3d.scaling_3d_scale`. |
 | `path` | `"openxr_module"` or `"d3d12_direct"`. |
+| `render_3d` | Only while the plugin renders the main viewport's 3D scene with other settings than the game's own: `scaling_3d_scale`, `scaling_3d_mode`, `texture_mipmap_bias` and `screen_space_aa`, as Godot renders with them now (see [2D units](#2d-units) and [Limitations](#limitations)). The main viewport's own properties keep the game's values. |
 
 | Signal | When |
 |---|---|
@@ -614,6 +653,50 @@ another app:
 Icons whose content did not change are not rewritten, since the shell keeps
 the icons of the apps it lists open.
 
+## Exporting for Android
+
+On Android the game runs on Godot's OpenXR module, with the DisplayXR runtime
+installed on the device. In the Android export preset set:
+
+- *XR Features > XR Mode* to **OpenXR**;
+- *Gradle Build > Use Gradle Build* on (the export installs Godot's Android
+  build template if the project has none; *Project > Setup Android Build...*
+  installs it beforehand);
+- *Architectures* to `arm64-v8a` only: the plugin's library is built for
+  arm64.
+
+The plugin then adds to the export:
+
+- the Khronos OpenXR loader
+  (`org.khronos.openxr:openxr_loader_for_android:1.1.63`, the version Godot
+  4.8 names), which Godot does not bundle on Android. Its manifest lets the
+  game look up the active OpenXR runtime;
+- `<queries>` entries for the DisplayXR runtime's packages and its service:
+  from Android 11 on, an app sees another app only if it declares it;
+- `com.displayxr.force_ipc` in the application element, which puts the game
+  on the runtime's service: the runtime's in-process path needs an app that
+  binds its own surface, which the plugin does not do on Android yet. Check
+  which path a game got with `adb logcat | grep "Hybrid mode:"`.
+
+**The DisplayXR client library.** Each runtime release has a
+`DisplayXR-Client-<version>.aar` attached. Copy it into
+`addons/displayxr/android/` and the plugin adds it to the export too, with
+`androidx.startup`, the one library it depends on (the newest file wins when
+there are several). It wakes the runtime before the OpenXR loader looks for
+it, and carries the runtime's Vulkan queue layer, which lets the runtime
+refresh the 3D image at the panel's rate on some GPUs. It needs Min SDK 29
+or higher, as the runtime does: Godot's default with the Mobile or Forward+
+renderer on Vulkan. With Compatibility set *Gradle Build > Min SDK* to 29.
+
+Without the client library, open the DisplayXR app on the device once after
+the runtime is installed or updated. Until then Android keeps the runtime
+stopped, and Godot's OpenXR module cannot start (`XR_ERROR_RUNTIME_UNAVAILABLE`
+in the log).
+
+The project check flags an Android preset that does not fit. Read the log
+with `adb logcat`: the plugin's lines are under Godot's `godot` tag, with the
+`DisplayXR:` prefix.
+
 ## Project settings
 
 | Setting | Default | Meaning |
@@ -623,6 +706,7 @@ the icons of the apps it lists open.
 | `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
+| `displayxr/rendering/keep_2d_size` | on | On the plugin's own session, keep the main viewport at the window size in every display mode, so Controls keep their size (see [2D units](#2d-units)). Costs video memory: about 760 MiB more on an 8K display; turn it off on a GPU with little memory. |
 | `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
 | `displayxr/input/controllers` | on | Controllers and the stylus on the plugin's own session. |
 | `displayxr/cursor_depth/enabled` | off | Start with the [depth-aware cursor](#depth-aware-cursor) on. |
@@ -697,29 +781,44 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 
 ## Limitations
 
-- Windows is the tested platform. Linux and Android build (OpenXR module path)
-  but are not tried on a 3D display yet; macOS is not built.
+- Windows is the tested platform. Linux, macOS and Android build (OpenXR
+  module path) but are not tried on a 3D display yet. On Linux under X11 and on
+  macOS the 3D image shows in the game window; under Wayland and on Android the
+  runtime opens its own window.
+- On Android the runtime's own view covers the screen, and touches still reach
+  the game. Split-screen and freeform windows need
+  `XR_DXR_android_surface_binding` (a view of the game's own), which the
+  plugin does not chain yet: the runtime's view cannot go into such a window,
+  and the app crashes there. Android 12 and later can put any app in
+  split-screen on a tablet, whatever the app declares.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - Stereo (two views). Multi-view modes beyond two views are not used.
+- Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
+  to the render target's own texture, not to the XR image, so stereo views
+  come out black or cropped. While the views render in stereo the plugin
+  renders with bilinear scaling and FXAA in their place (it logs this once,
+  and `get_display_info().render_3d` shows it). The root viewport's
+  properties keep the game's settings, which render again in 2D and when
+  DisplayXR stops.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
-  scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`.
+  scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
+  flags them in the main scene, and the log lists the visible ones at the
+  first stereo frame.
 - The plugin's own session does not come back by itself after a fall back to
   2D: when the runtime stops the session for over 3 s (a screen lock, another
   app taking the display), the game continues in 2D. Call `start()` on the
   rig to start it again, for example when the window gets the focus back
   (`NOTIFICATION_APPLICATION_FOCUS_IN`).
-- On the plugin's own session the main viewport's 2D units follow the render
-  size, so fixed-size Controls change size with the display mode (see
-  [2D units](#2d-units)). Godot 4.8 gives an extension's XR interface no
-  render region, which would keep one size.
 - One display zone (one XR viewport). The depth cursor has no scene-depth
   source (Unity's Depth): Godot offers no stall-free depth readback to an
   extension; use Measured, Physics or your own hit point.
 - No 3D preview in the editor's 3D viewport (the gizmos show the rig). Run
   the project to see 3D; a game run from the editor shows 3D in the editor's
   Game tab while that tab is on the 3D display (the window is not moved
-  there).
+  there). On macOS the runtime shows that game in a window of its own; run it
+  in a floating window without the toolbar (the Game tab's toolbar) to see it
+  in the game window.
 - The manifest is written for Windows exports only.
 - Godot's separate render thread mode is not supported: with it (the project
   setting or `--render-thread separate`) DisplayXR does not start and the game

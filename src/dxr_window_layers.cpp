@@ -24,10 +24,10 @@ namespace dxr {
 
 namespace {
 
-// Swapchain image structs of XR_KHR_D3D12_enable, XR_KHR_vulkan_enable and
-// XR_KHR_opengl_enable, declared here so no graphics API header is needed
-// (openxr_platform.h). The layouts are fixed by the spec (VkImage is a
-// 64-bit handle).
+// Swapchain image structs of XR_KHR_D3D12_enable, XR_KHR_vulkan_enable,
+// XR_KHR_opengl_enable and XR_KHR_metal_enable, declared here so no graphics
+// API header is needed (openxr_platform.h). The layouts are fixed by the spec
+// (VkImage is a 64-bit handle).
 
 struct ImageD3D12 {
 	XrStructureType type;
@@ -43,6 +43,11 @@ struct ImageOpenGL {
 	XrStructureType type;
 	void *next;
 	uint32_t image;
+};
+struct ImageMetal {
+	XrStructureType type;
+	void *next;
+	const void *texture; // id<MTLTexture>
 };
 
 struct Format {
@@ -61,6 +66,10 @@ const Format FORMATS_D3D12[] = {
 const Format FORMATS_VULKAN[] = {
 	{ 43 /* VK_FORMAT_R8G8B8A8_SRGB */, RenderingDevice::DATA_FORMAT_R8G8B8A8_SRGB },
 	{ 37 /* VK_FORMAT_R8G8B8A8_UNORM */, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
+};
+const Format FORMATS_METAL[] = {
+	{ 71 /* MTLPixelFormatRGBA8Unorm_sRGB */, RenderingDevice::DATA_FORMAT_R8G8B8A8_SRGB },
+	{ 70 /* MTLPixelFormatRGBA8Unorm */, RenderingDevice::DATA_FORMAT_R8G8B8A8_UNORM },
 };
 const Format FORMATS_OPENGL[] = {
 	{ 0x8C43 /* GL_SRGB8_ALPHA8 */, RenderingDevice::DATA_FORMAT_MAX },
@@ -198,7 +207,7 @@ private:
 	GraphicsApi api = GraphicsApi::D3D12;
 	XrSwapchain handle = XR_NULL_HANDLE;
 	Vector2i size;
-	std::vector<RID> rd_images; // D3D12, Vulkan
+	std::vector<RID> rd_images; // D3D12, Vulkan, Metal
 	std::vector<RID> rd_framebuffers; // one per image, for the layout pass
 	std::vector<uint32_t> gl_images; // OpenGL
 	uint32_t index = 0;
@@ -231,7 +240,20 @@ bool XrLayerSwapchain::create(const Session &p_session, GraphicsApi p_api, uint3
 	if (count > 0) {
 		enumerate_formats(session, count, &count, offered.data());
 	}
-	const Format *formats = p_api == GraphicsApi::D3D12 ? FORMATS_D3D12 : p_api == GraphicsApi::VULKAN ? FORMATS_VULKAN : FORMATS_OPENGL;
+	const Format *formats = FORMATS_OPENGL;
+	switch (p_api) {
+		case GraphicsApi::D3D12:
+			formats = FORMATS_D3D12;
+			break;
+		case GraphicsApi::VULKAN:
+			formats = FORMATS_VULKAN;
+			break;
+		case GraphicsApi::METAL:
+			formats = FORMATS_METAL;
+			break;
+		case GraphicsApi::OPENGL:
+			break;
+	}
 	const Format *format = nullptr;
 	for (int i = 0; i < 2 && !format; i++) {
 		if (std::find(offered.begin(), offered.end(), formats[i].native) != offered.end()) {
@@ -280,6 +302,14 @@ bool XrLayerSwapchain::create(const Session &p_session, GraphicsApi p_api, uint3
 				return false;
 			}
 			for (const ImageD3D12 &image : images) {
+				natives.push_back((uint64_t)(uintptr_t)image.texture);
+			}
+		} else if (p_api == GraphicsApi::METAL) {
+			std::vector<ImageMetal> images;
+			if (!enumerate(enumerate_images, XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR, images)) {
+				return false;
+			}
+			for (const ImageMetal &image : images) {
 				natives.push_back((uint64_t)(uintptr_t)image.texture);
 			}
 		} else {
@@ -342,6 +372,12 @@ void wait_gpu_idle(GraphicsApi p_api) {
 	if (p_api == GraphicsApi::D3D12) {
 		wait_queue_idle((ID3D12Device *)device,
 				(ID3D12CommandQueue *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
+		return;
+	}
+	if (p_api == GraphicsApi::METAL) {
+#ifdef __APPLE__
+		wait_metal_queue_idle((void *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
+#endif
 		return;
 	}
 	// Vulkan: through the loader Godot loaded, so the runtime's layers see it.

@@ -39,6 +39,7 @@ enum class GraphicsApi {
 	D3D12,
 	VULKAN,
 	OPENGL,
+	METAL,
 };
 
 // A swapchain Godot can copy a texture into.
@@ -65,6 +66,10 @@ std::unique_ptr<LayerSwapchain> make_layer_swapchain(const Session &p_session, G
 // device (or GL context), so layer swapchain images can be destroyed: their
 // last copy may still be in flight. Does nothing where it cannot wait.
 void wait_gpu_idle(GraphicsApi p_api);
+#ifdef __APPLE__
+// An id<MTLCommandQueue> (dxr_gpu_wait_metal.mm).
+void wait_metal_queue_idle(void *p_queue);
+#endif
 
 // What a DisplayXRWindowUI (or DisplayXRLocal2D) hands over each frame.
 struct WindowLayerSource {

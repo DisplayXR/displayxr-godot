@@ -27,6 +27,8 @@ var pick_point := Vector2()
 var ran_when_running := false
 var pick_clicks := 0
 var click_frame := -1
+var first_visible := Vector2()
+var first_window := Vector2i()
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRDisplay
@@ -215,6 +217,33 @@ func _process(_delta: float) -> void:
 	var expected_views := 2 if (is_3d or path == "openxr_module") else 1
 	if views != expected_views:
 		failures.append("frame %d: %s mode with %d view(s)" % [frame, "3D" if is_3d else "2D", views])
+	# The main viewport's 2D units stay the same in 2D and 3D (the swapchain's
+	# on the OpenXR module, the window's with keep_2d_size on the own session).
+	var visible := get_viewport().get_visible_rect().size
+	# Again from here when the window's size changes: the plugin moves the
+	# window to the 3D display whenever the display's rect arrives.
+	if first_visible == Vector2() or get_window().size != first_window:
+		first_visible = visible
+		first_window = get_window().size
+	elif visible != first_visible and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
+		failures.append("frame %d: the main viewport is %s in %s mode, %s before" % [frame, visible, "3D" if is_3d else "2D", first_visible])
+	# The plugin sets the main viewport's 3D settings in the rendering server
+	# only: its own properties keep the sample's (scale 1, bias 0).
+	if get_viewport().scaling_3d_scale != 1.0 or get_viewport().texture_mipmap_bias != 0.0:
+		failures.append("frame %d: the main viewport's own 3D scale %f / mipmap bias %f changed" % [frame, get_viewport().scaling_3d_scale, get_viewport().texture_mipmap_bias])
+	# With keep_2d_size the own session renders 3D modes' scene at the view
+	# size, and takes Godot's log2(scale) finer mips for it back out.
+	if path == "d3d12_direct" and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
+		var render_3d: Dictionary = info.get("render_3d", {})
+		var scale_3d: float = render_3d.get("scaling_3d_scale", 1.0)
+		var bias: float = render_3d.get("texture_mipmap_bias", 0.0)
+		var expected_bias := -log(scale_3d) / log(2.0) if scale_3d < 1.0 else 0.0
+		if is_3d and scale_3d >= 1.0:
+			failures.append("frame %d: 3D renders the scene at 3D scale %f" % [frame, scale_3d])
+		if not is_3d and not render_3d.is_empty():
+			failures.append("frame %d: 2D renders with %s" % [frame, render_3d])
+		if absf(bias - expected_bias) > 0.001:
+			failures.append("frame %d: texture mipmap bias %f at 3D scale %f, %f expected" % [frame, bias, scale_3d, expected_bias])
 
 	if switches == 0:
 		check_once()

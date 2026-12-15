@@ -11,6 +11,7 @@
 #include <godot_cpp/classes/button.hpp>
 #include <godot_cpp/classes/class_db_singleton.hpp>
 #include <godot_cpp/classes/config_file.hpp>
+#include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/editor_interface.hpp>
 #include <godot_cpp/classes/editor_undo_redo_manager.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -405,6 +406,250 @@ Finding check_main_scene(const Context &p_context) {
 	return f;
 }
 
+// 2D in the main scene that Godot does not draw into stereo views.
+struct PlainUi {
+	struct Item {
+		String path; // from the main scene ("" for its root)
+		String shown;
+		String parent; // path of the parent node
+		bool top = false; // the parent is not a CanvasItem
+	};
+	std::vector<Item> layers; // CanvasLayers on the root canvas, not DisplayXRWindowUI
+	std::vector<Item> controls; // Controls and Node2Ds on the root canvas, in scene order
+	PackedStringArray views; // XRCamera3Ds (a rig's views)
+	// visible as a scene sets it, by path from the main scene, also on a node
+	// inside an instance (which that instance's scan then reads). The
+	// outermost scene's value wins, as when Godot instances them.
+	Dictionary visible;
+};
+
+// A SceneState path ("." for the root, "./A/B", or "A/B" for a node added
+// under an instance's own children) as "", "A/B".
+String scene_path(const String &p_path) {
+	return p_path == "." ? String() : p_path.trim_prefix("./");
+}
+
+// Every node of a scene by its scene_path.
+Dictionary index_scene(const Ref<SceneState> &p_state) {
+	Dictionary index;
+	for (int32_t k = 0; k < p_state->get_node_count(); k++) {
+		index[scene_path(String(p_state->get_node_path(k)))] = k;
+	}
+	return index;
+}
+
+// Node p_node's class; for an instanced node, the class of the instanced
+// scene's root.
+StringName node_type(const Ref<SceneState> &p_state, int32_t p_node, int p_depth) {
+	const StringName type = p_state->get_node_type(p_node);
+	if (type != StringName() || p_depth > 16) {
+		return type;
+	}
+	const Ref<PackedScene> instance = p_state->get_node_instance(p_node);
+	if (instance.is_null()) {
+		return StringName();
+	}
+	const Ref<SceneState> inner = instance->get_state();
+	return inner.is_valid() && inner->get_node_count() > 0 ? node_type(inner, 0, p_depth + 1) : StringName();
+}
+
+// The class of the node at p_path (scene_path form) in p_state, looking
+// into instanced scenes for nodes this scene does not list itself (an
+// instance's own children) or lists without a class (an instance's child
+// whose properties this scene changes). Empty if unknown.
+StringName type_in_scene(const Ref<SceneState> &p_state, const Dictionary &p_index, const String &p_path, int p_depth) {
+	if (p_state.is_null() || p_depth > 16) {
+		return StringName();
+	}
+	const Variant found = p_index.get(p_path, Variant());
+	if (found.get_type() == Variant::INT) {
+		const StringName type = node_type(p_state, (int32_t)(int64_t)found, p_depth);
+		if (type != StringName()) {
+			return type;
+		}
+	}
+	// The deepest instanced node above p_path, then the rest of the path in
+	// its scene.
+	for (String up = p_path; !up.is_empty();) {
+		up = up.contains("/") ? up.get_base_dir() : String();
+		const Variant above = p_index.get(up, Variant());
+		if (above.get_type() != Variant::INT) {
+			continue;
+		}
+		const int32_t node = (int32_t)(int64_t)above;
+		const Ref<PackedScene> instance = p_state->get_node_instance(node);
+		if (instance.is_null()) {
+			if (p_state->get_node_type(node) == StringName()) {
+				continue; // an instance's child listed for its changes
+			}
+			return StringName(); // a plain node that does not list this child
+		}
+		const Ref<SceneState> inner = instance->get_state();
+		if (inner.is_null()) {
+			return StringName();
+		}
+		const String rest = up.is_empty() ? p_path : p_path.substr(up.length() + 1);
+		return type_in_scene(inner, index_scene(inner), rest, p_depth + 1);
+	}
+	return StringName();
+}
+
+// p_off_root: the scene's root is not on the root viewport's canvas (it is
+// under a CanvasLayer or a Viewport of the outer scene).
+void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p_depth, bool p_off_root, bool p_parent_is_canvas_item, PlainUi &r_ui) {
+	if (p_state.is_null() || p_depth > 16) {
+		return;
+	}
+	ClassDBSingleton *classes = ClassDBSingleton::get_singleton();
+	auto is_a = [&](const StringName &p_type, const char *p_class) {
+		return p_type != StringName() && classes->is_parent_class(p_type, p_class);
+	};
+	const Dictionary index = index_scene(p_state);
+	const int32_t count = p_state->get_node_count();
+	auto join = [&](const String &p_local) {
+		return p_local.is_empty() ? p_prefix : (p_prefix.is_empty() ? p_local : p_prefix.path_join(p_local));
+	};
+	auto full_path = [&](int32_t p_node) {
+		return join(scene_path(String(p_state->get_node_path(p_node))));
+	};
+	// The visible values this scene sets, before any instance in it is
+	// scanned (an instance's changed child is listed after the instance).
+	for (int32_t i = 0; i < count; i++) {
+		for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
+			if (p_state->get_node_property_name(i, j) == StringName("visible")) {
+				const String path = full_path(i);
+				if (!r_ui.visible.has(path)) {
+					r_ui.visible[path] = (bool)p_state->get_node_property_value(i, j);
+				}
+			}
+		}
+	}
+	for (int32_t i = 0; i < count; i++) {
+		const String path = full_path(i);
+		const String shown = path.is_empty() ? String(p_state->get_node_name(i)) : path;
+		// Off the root canvas: a CanvasLayer (its own canvas) or a Viewport
+		// (SubViewport, Window: its own canvas too) among this node's
+		// ancestors. Node 0's parent is in the outer scene.
+		bool off_root = p_off_root;
+		bool parent_is_canvas_item = p_parent_is_canvas_item;
+		// Node 0's parent is in the outer scene ("" is the main scene's root).
+		String parent_path = p_prefix.contains("/") ? p_prefix.get_base_dir() : String();
+		if (i > 0) {
+			const String parent = scene_path(String(p_state->get_node_path(i, true)));
+			parent_path = join(parent);
+			parent_is_canvas_item = is_a(type_in_scene(p_state, index, parent, p_depth), "CanvasItem");
+			for (String up = parent; !off_root; up = up.contains("/") ? up.get_base_dir() : String()) {
+				const StringName type = type_in_scene(p_state, index, up, p_depth);
+				off_root = is_a(type, "CanvasLayer") || is_a(type, "Viewport");
+				if (up.is_empty()) {
+					break;
+				}
+			}
+		}
+		if (is_a(p_state->get_node_type(i), "XRCamera3D")) {
+			r_ui.views.push_back(path);
+		}
+		// Hidden by this scene or an outer one (on an instance too).
+		if (!(bool)r_ui.visible.get(path, true)) {
+			continue;
+		}
+		if (p_state->get_node_type(i) == StringName()) {
+			const Ref<PackedScene> instance = p_state->get_node_instance(i);
+			if (instance.is_valid()) {
+				find_plain_ui(instance->get_state(), path, p_depth + 1, off_root, parent_is_canvas_item, r_ui);
+			}
+			continue;
+		}
+		const StringName type = p_state->get_node_type(i);
+		if (is_a(type, "CanvasLayer")) {
+			// A custom_viewport draws the layer in another viewport.
+			bool custom_viewport = false;
+			for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
+				if (p_state->get_node_property_name(i, j) == StringName("custom_viewport")) {
+					const Variant value = p_state->get_node_property_value(i, j);
+					custom_viewport = value.get_type() == Variant::NODE_PATH ? !((NodePath)value).is_empty() : value.get_type() != Variant::NIL;
+				}
+			}
+			if (!off_root && !custom_viewport && !is_a(type, "DisplayXRWindowUI")) {
+				r_ui.layers.push_back({ path, shown, parent_path, true });
+			}
+		} else if ((is_a(type, "Control") || is_a(type, "Node2D")) && !off_root) {
+			r_ui.controls.push_back({ path, shown, parent_path, !parent_is_canvas_item });
+		}
+	}
+}
+
+String list_some(const PackedStringArray &p_items) {
+	constexpr int64_t SHOWN = 3;
+	String text;
+	for (int64_t i = 0; i < p_items.size() && i < SHOWN; i++) {
+		text += (i > 0 ? String(", ") : String()) + p_items[i];
+	}
+	if (p_items.size() > SHOWN) {
+		text += String(" and ") + String::num_int64(p_items.size() - SHOWN) + String(" more");
+	}
+	return text;
+}
+
+Finding check_plain_ui(const Context &p_context) {
+	Finding f = make("2D UI in 3D",
+			"Godot draws no 2D into the stereo views, so a plain CanvasLayer, and Controls and Node2Ds on the root canvas, are not shown while 3D runs (on the plugin's own session they show in 2D only). UI over the 3D views goes in a DisplayXRWindowUI (or a DisplayXRLocal2D), which the runtime draws on top.");
+	const String main_scene = get_string("application/run/main_scene", String());
+	ResourceLoader *loader = ResourceLoader::get_singleton();
+	if (main_scene.is_empty() || !loader->exists(main_scene)) {
+		not_applicable(f, "No main scene to check.");
+		return f;
+	}
+	const Ref<PackedScene> scene = loader->load(main_scene, "PackedScene");
+	if (scene.is_null()) {
+		not_applicable(f, "No main scene to check.");
+		return f;
+	}
+	PlainUi ui;
+	find_plain_ui(scene->get_state(), String(), 0, false, false, ui);
+	// A rig's views in a SubViewportContainer are not UI (the rig hides the
+	// container while they run). A node with a rig under it is not listed;
+	// the items under it are, as if they were at the top.
+	auto has_views = [&](const String &p_path) {
+		for (int64_t k = 0; k < ui.views.size(); k++) {
+			const String &view = ui.views[k];
+			if (!view.is_empty() && (p_path.is_empty() || view.begins_with(p_path + String("/")))) {
+				return true;
+			}
+		}
+		return false;
+	};
+	PackedStringArray layers;
+	for (const PlainUi::Item &layer : ui.layers) {
+		if (!has_views(layer.path)) {
+			layers.push_back(layer.shown);
+		}
+	}
+	// Scene order: a parent comes before its children.
+	PackedStringArray controls;
+	Dictionary reached; // items at the top, or under a reached item with a rig under it
+	for (const PlainUi::Item &item : ui.controls) {
+		const bool at_top = item.top || ((bool)reached.get(item.parent, false) && has_views(item.parent));
+		reached[item.path] = at_top;
+		if (at_top && !has_views(item.path)) {
+			controls.push_back(item.shown);
+		}
+	}
+	if (layers.is_empty() && controls.is_empty()) {
+		return f;
+	}
+	const String file = scene->get_path().get_file();
+	String detail;
+	if (!layers.is_empty()) {
+		detail += String("CanvasLayer ") + list_some(layers) + String(" in ") + file + String(": change it to a DisplayXRWindowUI to show it in 3D.");
+	}
+	if (!controls.is_empty()) {
+		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls or Node2Ds on the root canvas: ") + list_some(controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
+	}
+	fail(f, DisplayXRProjectCheck::STATUS_WARNING, detail);
+	return f;
+}
+
 // ---- Exports ----------------------------------------------------------------
 
 Finding check_libraries(const Context &p_context) {
@@ -429,13 +674,17 @@ Finding check_libraries(const Context &p_context) {
 		keys.push_back("android.debug.arm64");
 		keys.push_back("android.release.arm64");
 	}
+	if (!p_context.find_presets("macOS").is_empty()) {
+		keys.push_back("macos.debug");
+		keys.push_back("macos.release");
+	}
 	PackedStringArray missing;
 	for (int64_t i = 0; i < keys.size(); i++) {
 		const String library = config->get_value("libraries", keys[i], String());
 		if (library.is_empty()) {
 			missing.push_back(keys[i] + String(" (not in ") + gdextension.get_file() + String(")"));
-		} else if (!FileAccess::file_exists(library)) {
-			missing.push_back(library.get_file());
+		} else if (library.ends_with(".framework") ? !DirAccess::dir_exists_absolute(library) : !FileAccess::file_exists(library)) {
+			missing.push_back(library.get_file()); // a macOS framework is a folder
 		}
 	}
 	if (missing.is_empty()) {
@@ -448,21 +697,24 @@ Finding check_libraries(const Context &p_context) {
 }
 
 Finding check_other_platforms(const Context &p_context) {
-	Finding f = make("Linux and Android exports",
-			"Outside Windows, DisplayXR runs on Godot's OpenXR module only. The plugin's Android library is built for arm64-v8a only.");
+	Finding f = make("Linux, macOS and Android exports",
+			"Outside Windows, DisplayXR runs on Godot's OpenXR module only. The plugin's Android library is built for arm64-v8a only. An Android export needs XR Mode set to OpenXR and a Gradle build: the plugin then adds the OpenXR loader and the manifest entries that let the game reach the DisplayXR runtime.");
 	const PackedStringArray linux = p_context.find_presets("Linux");
+	const PackedStringArray macos = p_context.find_presets("macOS");
 	const PackedStringArray android = p_context.find_presets("Android");
-	if (linux.is_empty() && android.is_empty()) {
-		not_applicable(f, "No Linux or Android export preset.");
+	if (linux.is_empty() && macos.is_empty() && android.is_empty()) {
+		not_applicable(f, "No Linux, macOS or Android export preset.");
 		return f;
 	}
 	PackedStringArray problems;
 	DisplayXRProjectCheck::Status status = DisplayXRProjectCheck::STATUS_PASS;
 	if (!p_context.openxr) {
-		problems.push_back("XR > OpenXR > Enabled is off, so the Linux and Android exports run in 2D");
+		problems.push_back("XR > OpenXR > Enabled is off, so the Linux, macOS and Android exports run in 2D");
 		status = DisplayXRProjectCheck::STATUS_WARNING;
 	}
 	const char *other_abis[] = { "armeabi-v7a", "x86", "x86_64" };
+	const bool client_library = !android.is_empty() && !DisplayXRAndroidExportPlugin::find_client_library().is_empty();
+	bool android_openxr = false; // an Android preset exports with XR Mode OpenXR
 	for (int64_t i = 0; i < android.size(); i++) {
 		const String options = android[i] + String(".options");
 		const String name = p_context.presets->get_value(android[i], "name", android[i]);
@@ -480,13 +732,51 @@ Finding check_other_platforms(const Context &p_context) {
 			problems.push_back(String("the Android preset '") + name + String("' also exports ") + String(", ").join(others) + String(", for which the plugin has no library"));
 			status = std::max(status, DisplayXRProjectCheck::STATUS_WARNING);
 		}
+		// XR Mode Regular exports with --xr-mode off: the game runs in 2D, which
+		// a project may want from a second preset.
+		if ((int)p_context.presets->get_value(options, "xr_features/xr_mode", 0) != 1) {
+			problems.push_back(String("the Android preset '") + name + String("' has XR Features > XR Mode set to Regular, so that export runs in 2D; set it to OpenXR for DisplayXR"));
+			status = std::max(status, DisplayXRProjectCheck::STATUS_WARNING);
+			continue;
+		}
+		android_openxr = true;
+		// Without a Gradle build Godot adds no dependency, so no OpenXR loader.
+		if (!(bool)p_context.presets->get_value(options, "gradle_build/use_gradle_build", false)) {
+			problems.push_back(String("the Android preset '") + name + String("' does not use a Gradle build, so the OpenXR loader cannot be added; turn on Gradle Build > Use Gradle Build"));
+			status = DisplayXRProjectCheck::STATUS_ERROR;
+		}
+		// An empty Min SDK is Godot's default, 29 only with Vulkan.
+		const String min_sdk = String(p_context.presets->get_value(options, "gradle_build/min_sdk", String())).strip_edges();
+		const int effective = DisplayXRAndroidExportPlugin::effective_min_sdk(min_sdk);
+		if (client_library && effective < DisplayXRAndroidExportPlugin::CLIENT_MIN_SDK) {
+			problems.push_back(String("the Android preset '") + name + String("' exports with Min SDK ") + itos(effective) +
+					(min_sdk.is_empty() ? String(" (Godot's default for this renderer)") : String()) +
+					String(", but the DisplayXR client library needs ") + itos(DisplayXRAndroidExportPlugin::CLIENT_MIN_SDK) +
+					String(" or higher; set Gradle Build > Min SDK"));
+			status = DisplayXRProjectCheck::STATUS_ERROR;
+		}
 	}
+	// Works without the library once the DisplayXR app was opened on the device.
+	const String no_client_note = android_openxr && !client_library
+			? String("Without the DisplayXR client library (DisplayXR-Client-<version>.aar from a runtime release, in ") +
+					DisplayXREditorPlugin::get_addon_path("android") + String("), open the DisplayXR app on the device once before running the game.")
+			: String();
 	if (problems.is_empty()) {
-		f.detail = "Godot's OpenXR module is on, and the Android presets export arm64-v8a only.";
+		if (android.is_empty()) {
+			f.detail = "Godot's OpenXR module is on.";
+		} else if (no_client_note.is_empty()) {
+			f.detail = "Godot's OpenXR module is on, and the Android presets export OpenXR builds for arm64-v8a with the DisplayXR client library.";
+		} else {
+			fail(f, DisplayXRProjectCheck::STATUS_INFO, String("Godot's OpenXR module is on, and the Android presets export OpenXR builds for arm64-v8a. ") + no_client_note);
+		}
 		return f;
 	}
 	String detail = String("; ").join(problems) + String(".");
-	fail(f, status, detail.substr(0, 1).to_upper() + detail.substr(1));
+	detail = detail.substr(0, 1).to_upper() + detail.substr(1);
+	if (!no_client_note.is_empty()) {
+		detail += String(" ") + no_client_note;
+	}
+	fail(f, status, detail);
 	return f;
 }
 
@@ -574,6 +864,7 @@ std::vector<Finding> DisplayXRProjectCheck::evaluate() {
 		check_window,
 		check_dpi_awareness,
 		check_main_scene,
+		check_plain_ui,
 		check_object_picking,
 		check_libraries,
 		check_other_platforms,

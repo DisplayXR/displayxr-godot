@@ -11,6 +11,9 @@
 //                             so DisplayXR launchers can list the app; on
 //                             request also registers the export in
 //                             %LOCALAPPDATA%\DisplayXR\apps
+//   DisplayXRAndroidExportPlugin  adds the OpenXR loader and the manifest
+//                             entries an Android export needs to reach the
+//                             DisplayXR runtime
 //   DisplayXRGizmoPlugin      draws the rigs in the 3D view: the convergence
 //                             plane of a DisplayXRCamera, the virtual display of
 //                             a DisplayXRDisplay
@@ -53,6 +56,56 @@ protected:
 
 private:
 	String export_path;
+};
+
+// Android exports with XR Mode = OpenXR (Godot's OpenXR module). Godot does
+// not bundle the OpenXR loader on Android, so this adds the Khronos loader,
+// whose manifest lets the app query OpenXR runtimes, and the queries that
+// let the app see and wake the DisplayXR runtime. It also puts the app on
+// the runtime's service (com.displayxr.force_ipc): the runtime's in-process
+// path needs an app that binds its own surface, which this plugin does not
+// do on Android yet. With the DisplayXR client
+// library (DisplayXR-Client-<version>.aar, from a runtime release) in
+// addons/displayxr/android/, that goes in too: it wakes the runtime before
+// the loader looks for it and carries the runtime's Vulkan queue layer. A
+// local library brings no dependencies of its own, so its one dependency,
+// androidx.startup, is added with it. It needs Min SDK 29, as the runtime
+// does (Godot's default for Vulkan). Godot adds dependencies and manifest
+// entries in Gradle builds only.
+class DisplayXRAndroidExportPlugin : public EditorExportPlugin {
+	GDCLASS(DisplayXRAndroidExportPlugin, EditorExportPlugin);
+
+public:
+	// The loader version Godot 4.8's own Android build names
+	// (openxrLoaderVersion in platform/android/java/app/config.gradle).
+	static constexpr const char *OPENXR_LOADER = "org.khronos.openxr:openxr_loader_for_android:1.1.63";
+	// What the DisplayXR client library depends on (its build.gradle).
+	static constexpr const char *ANDROIDX_STARTUP = "androidx.startup:startup-runtime:1.1.1";
+	static constexpr int CLIENT_MIN_SDK = 29;
+	// Godot's Min SDK when the preset leaves it empty (AndroidSDKManager).
+	static constexpr int GODOT_MIN_SDK = 24;
+	static constexpr int GODOT_VULKAN_MIN_SDK = 29;
+
+	String _get_name() const override;
+	bool _supports_platform(const Ref<EditorExportPlatform> &p_platform) const override;
+	PackedStringArray _get_android_dependencies(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const override;
+	PackedStringArray _get_android_libraries(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const override;
+	String _get_android_manifest_element_contents(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const override;
+	String _get_android_manifest_application_element_contents(const Ref<EditorExportPlatform> &p_platform, bool p_debug) const override;
+
+	// The newest DisplayXR-Client*.aar in addons/displayxr/android/, as a
+	// res:// path; empty if there is none.
+	static String find_client_library();
+	// The Min SDK an export gets for the preset's gradle_build/min_sdk value:
+	// empty is Godot's default, 29 with Vulkan (the Mobile or Forward+
+	// renderer on the vulkan driver), else 24.
+	static int effective_min_sdk(const String &p_min_sdk);
+
+protected:
+	static void _bind_methods() {}
+
+private:
+	bool exports_openxr() const;
 };
 
 class DisplayXRGizmoPlugin : public EditorNode3DGizmoPlugin {
@@ -123,6 +176,7 @@ private:
 	void open_project_check();
 
 	Ref<DisplayXRExportPlugin> export_plugin;
+	Ref<DisplayXRAndroidExportPlugin> android_export_plugin;
 	Ref<DisplayXRGizmoPlugin> gizmo_plugin;
 	Ref<DisplayXRSceneMenuPlugin> scene_menu_plugin;
 	MenuButton *menu = nullptr;

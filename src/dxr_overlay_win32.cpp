@@ -1,17 +1,16 @@
 // Copyright 2026, The DisplayXR Project
 // SPDX-License-Identifier: Apache-2.0
 
-#include "dxr_overlay_win32.h"
+#ifdef _WIN32
+
+#include "dxr_overlay_window.h"
 
 #include "dxr_common.h"
+#include "dxr_platform.h"
 
-#ifdef _WIN32
 #include "dxr_d3d12.h"
-#endif
 
 namespace dxr {
-
-#ifdef _WIN32
 
 namespace {
 
@@ -132,24 +131,45 @@ bool OverlayWindow::create(void *p_parent_hwnd) {
 		log_error("could not create the overlay window (error ", (int64_t)GetLastError(), ")");
 		return false;
 	}
-	hwnd = child;
-	parent = p_parent_hwnd;
+	window = (uintptr_t)child;
+	parent = (uintptr_t)p_parent_hwnd;
 	log_info("overlay window ", (int64_t)w, "x", (int64_t)h, " at (", (int64_t)rc.left, ", ", (int64_t)rc.top, ") in the game window");
 	return true;
 }
 
-void OverlayWindow::destroy() {
-	if (hwnd) {
-		DestroyWindow((HWND)hwnd);
-		hwnd = nullptr;
+bool OverlayWindow::create_in_game_window() {
+	void *game_hwnd = find_game_window();
+	if (!game_hwnd) {
+		log_warn("could not find the game window.");
+		return false;
 	}
-	parent = nullptr;
+	return create(game_hwnd);
+}
+
+void OverlayWindow::show() {
+	if (window) {
+		ShowWindow((HWND)window, SW_SHOWNA);
+	}
+}
+
+void OverlayWindow::hide() {
+	if (window) {
+		ShowWindow((HWND)window, SW_HIDE);
+	}
+}
+
+void OverlayWindow::destroy() {
+	if (window) {
+		DestroyWindow((HWND)window);
+		window = 0;
+	}
+	parent = 0;
 }
 
 void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
 	r_width = 0;
 	r_height = 0;
-	if (!hwnd || !parent) {
+	if (!window || !parent) {
 		return;
 	}
 	if (IsIconic((HWND)parent)) {
@@ -165,24 +185,13 @@ void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
 	}
 
 	RECT have = {};
-	GetWindowRect((HWND)hwnd, &have);
+	GetWindowRect((HWND)window, &have);
 	MapWindowPoints(HWND_DESKTOP, (HWND)parent, (POINT *)&have, 2);
 	if (have.left != want.left || have.top != want.top || have.right != want.right || have.bottom != want.bottom) {
-		SetWindowPos((HWND)hwnd, nullptr, want.left, want.top, r_width, r_height, SWP_NOZORDER | SWP_NOACTIVATE);
+		SetWindowPos((HWND)window, nullptr, want.left, want.top, r_width, r_height, SWP_NOZORDER | SWP_NOACTIVATE);
 	}
 }
 
-#else
-
-bool OverlayWindow::create(void *) {
-	return false;
-}
-void OverlayWindow::destroy() {}
-void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
-	r_width = 0;
-	r_height = 0;
-}
-
-#endif
-
 } // namespace dxr
+
+#endif // _WIN32

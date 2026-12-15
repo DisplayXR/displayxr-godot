@@ -19,3 +19,13 @@ git commit -s
 
 which appends a `Signed-off-by: Your Name <you@example.com>` line to the commit
 message.
+
+## Versions and releases
+
+The plugin's version is in `VERSION`; `DisplayXRInterface.get_plugin_version()`
+returns it. Pushing a `v<version>` tag makes CI build every platform, zip
+`addons/displayxr/` into `displayxr-godot-<version>.zip` and draft a GitHub
+Release with it. The maintainers' `/release` skill
+(`.claude/skills/release/SKILL.md`) does the whole release: version and
+changelog, the tag, signing the Windows libraries (`Scripts/sign-release.ps1`)
+and publishing the draft.

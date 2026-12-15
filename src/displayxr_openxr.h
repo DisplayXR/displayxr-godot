@@ -29,7 +29,7 @@
 #pragma once
 
 #include "displayxr_features.h"
-#include "dxr_overlay_win32.h"
+#include "dxr_overlay_window.h"
 #include "dxr_session.h"
 #include "dxr_views.h"
 #include "dxr_window_layers.h"
@@ -62,7 +62,7 @@ public:
 	void _on_session_destroyed() override;
 	void _on_process() override;
 	void _on_pre_render() override;
-	void _on_post_draw_viewport(const RID &p_viewport) override;
+	void _on_post_draw_viewport(const RID &p_render_target) override;
 	int32_t _get_composition_layer_count() override;
 	uint64_t _get_composition_layer(int32_t p_index) override;
 	int32_t _get_composition_layer_order(int32_t p_index) override;
@@ -123,7 +123,13 @@ private:
 	StringName rig_tracker;
 	dxr::Session session;
 	dxr::OverlayWindow overlay;
+#if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
+#elif defined(__linux__) && !defined(__ANDROID__)
+	XrXlibWindowBindingCreateInfoDXR window_binding = {};
+#elif defined(__APPLE__)
+	XrCocoaWindowBindingCreateInfoDXR window_binding = {};
+#endif
 
 	Ref<OpenXRInterface> openxr_interface; // found on the first frame
 	dxr::RigParams rig;

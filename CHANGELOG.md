@@ -80,3 +80,52 @@ First version.
 - While XR renders the window, the root's canvas transform maps the mouse to
   the main viewport's 2D units (the render target's), so `DisplayXRWindowUI`
   Controls take clicks in 3D and the rig's screen points match the mouse.
+- Own session: the main viewport keeps the window's size in every display
+  mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
+  their size across 2D/3D switches. 3D modes render the 3D scene at the view
+  size through the root's 3D resolution scale, with nearest scaling for a
+  whole factor so the views get the rendered pixels unchanged, and the
+  texture mipmap bias Godot adds for that scale taken back out. There
+  `get_display_info().render_size` is the render target (the window's size),
+  no longer the view size: the 3D scene renders at `render_size` times
+  `render_3d.scaling_3d_scale`. The window-size target costs video memory
+  (about 760 MiB more on an 8K display), not frame time; turn the setting off
+  on a GPU with little memory.
+- While the views render in stereo, the root's FSR 1 or MetalFX spatial
+  scaling renders as bilinear and its SMAA as FXAA: Godot 4.8 writes their
+  output to the render target's own texture, not to the XR image, so the
+  views came out black or cropped.
+- The plugin sets the root's 3D scale, scaling mode, mipmap bias and
+  screen-space AA in the rendering server only; the root's properties keep
+  the game's values, which render again in 2D and when DisplayXR stops.
+  `get_display_info().render_3d` reports the values Godot renders with
+  while they differ from the game's.
+- Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`
+  that is not a `DisplayXRWindowUI`, `Control`s and `Node2D`s on the root
+  canvas): a
+  project check rule for the main scene, and a log warning listing the
+  visible ones at the first stereo frame. A `SubViewportContainer` that
+  shows a rig's `SubViewport` is not counted.
+- Version 0.1.0 (`VERSION`, `DisplayXRInterface.get_plugin_version()`, in the
+  start-up log line). CI runs on every pull request; a `v*` tag builds every
+  platform and drafts a GitHub Release with the addon zip, and the
+  `/release` skill signs the Windows libraries and publishes it.
+- Linux under X11 (Godot's OpenXR module): the runtime presents into a child
+  of the game window with `XR_DXR_xlib_window_binding`, so the 3D image shows
+  in the game window and input goes to Godot; libX11 is loaded at run time.
+  The game window moves to the 3D display as on Windows. Under Wayland the
+  runtime still opens its own window.
+- macOS (Godot's OpenXR module, Metal or Vulkan): the runtime presents into
+  a view over Godot's content view with `XR_DXR_cocoa_window_binding`; input
+  goes to Godot. Window UI layers are built for Metal too. The game window
+  moves to the 3D display as on Windows. In the editor's Game tab the game
+  has no window of its own (`--embedded`), so the runtime shows it in a
+  separate window. The library is a universal `.framework` for macOS 11 or
+  later, built in CI; it is neither signed nor notarized (the README and the
+  release notes say how to clear the quarantine flag). Like Linux and
+  Android, macOS is not tried on a 3D display yet.
+- Android exports with *XR Mode* OpenXR get the Khronos OpenXR loader and the
+  manifest queries that let the game reach the DisplayXR runtime, run on the
+  runtime's service (`com.displayxr.force_ipc`), and get the DisplayXR client
+  library when it is in `addons/displayxr/android/`. The
+  project check covers the Android preset's XR mode, Gradle build and Min SDK.

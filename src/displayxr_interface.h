@@ -22,7 +22,7 @@
 #include "displayxr_features.h"
 #include "displayxr_input.h"
 #include "dxr_mode_switch.h"
-#include "dxr_overlay_win32.h"
+#include "dxr_overlay_window.h"
 #include "dxr_runtime.h"
 #include "dxr_session.h"
 #include "dxr_swapchain_d3d12.h"
@@ -31,6 +31,7 @@
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/xr_interface_extension.hpp>
 #include <godot_cpp/classes/xr_positional_tracker.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -100,6 +101,8 @@ public:
 
 	// Script API.
 	static bool is_runtime_available();
+	// The plugin's version (VERSION in the repository), e.g. "0.1.0".
+	static String get_plugin_version();
 	bool is_session_running() const;
 	// Calls p_callable now if the session runs, else once it starts.
 	void call_when_running(const Callable &p_callable);
@@ -131,6 +134,14 @@ public:
 	// the server-side size and setting it again at the viewport's size, with
 	// one view, rebuilds it.
 	static void rebuild_render_target(Viewport *p_viewport);
+	// From a rig before it starts the interface: the viewport it renders in.
+	// Another than the root (a SubViewport or a Window) is not reached by the
+	// root viewport's 3D scale (keep_2d_size). find_xr_viewport() looks there
+	// first, so a rig's viewport is never searched for.
+	void set_rig_viewport(const Viewport *p_viewport, bool p_is_root) {
+		rig_in_subviewport = !p_is_root;
+		rig_viewport = p_viewport && !p_is_root ? ObjectID(p_viewport->get_instance_id()) : ObjectID();
+	}
 	// What the runtime says about the display (zero sizes until it knows).
 	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
 	// This frame's views (relative to the rig node), on either path.
@@ -147,6 +158,15 @@ public:
 	bool are_window_layers_active() const;
 	// This frame's window layers, bottom first.
 	void collect_window_layers(std::vector<dxr::WindowLayerSource> &r_sources) const;
+	// Whether the post-draw hook of this XR viewport (by render target) copies
+	// the window layers. While the main viewport draws XR, its hook: Godot
+	// draws it after every SubViewport, so the layers show this frame's
+	// window UI. Otherwise (a rig in a SubViewport) the first XR viewport's
+	// hook of the frame; a window UI SubViewport that Godot draws after that
+	// viewport shows one frame late, which is accepted.
+	bool is_window_layers_target(const RID &p_render_target) const {
+		return !window_layers_target.is_valid() || p_render_target == window_layers_target;
+	}
 
 	// --- Depth-aware cursor, display zone, Local2D (displayxr_interface_features.cpp).
 	enum CursorDepthSource {
@@ -214,6 +234,20 @@ private:
 	// them into the viewport's 2D units, which Controls, DisplayXRWindowUI
 	// and the rig's screen points use. Put back when XR stops.
 	void update_root_canvas(bool p_active);
+	// The main viewport's 3D settings in the rendering server; its own
+	// properties stay the game's. With keep_2d_size on the own session the
+	// 3D scale is the game's own times the mode's view size over the render
+	// target, with nearest scaling for a whole factor from Godot's default,
+	// and the texture mipmap bias Godot adds for that scale taken back out.
+	// In stereo, FSR 1 / MetalFX spatial become bilinear and SMAA FXAA. The
+	// game's own values go back when none of that applies.
+	void update_root_3d(bool p_active);
+	// The main viewport's render target while it draws XR, else none: see
+	// is_window_layers_target().
+	void update_window_layers_target(bool p_active);
+	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
+	// not draw into stereo views (not DisplayXRWindowUI).
+	void log_plain_ui() const;
 	String default_atlas_prefix() const;
 	// What the script API reads: the plugin's own session and views, or the
 	// ones the OpenXR wrapper follows.
@@ -268,10 +302,50 @@ private:
 	int mode_requested = -1;
 	bool root_canvas_set = false;
 	Transform2D root_canvas_saved; // the root's own global canvas transform
+	RID root_render_target; // the main viewport's, looked up once
+	RID window_layers_target;
 	int queued_eye_tracking_mode = -1;
 
 	// Render target. Recreated when the window size or the mode changes.
 	Size2i render_size = Size2i(0, 0);
+	// displayxr/rendering/keep_2d_size: the target keeps the window size and
+	// the 3D scene renders at the view size, render_scale_3d of it.
+	bool keep_2d_size = true;
+	bool rig_in_subviewport = false; // the rig's viewport is not the root
+	ObjectID rig_viewport; // the rig's viewport when it is not the root
+	// Which viewport renders the views: the root, another viewport (the
+	// rig's, or the last one found: for a plain XRCamera3D a search without
+	// allocations runs at most every VIEWPORT_SCAN_FRAMES frames while none
+	// is known), or none yet.
+	enum XrViewport {
+		XR_VIEWPORT_NONE,
+		XR_VIEWPORT_ROOT,
+		XR_VIEWPORT_SUB,
+	};
+	XrViewport find_xr_viewport();
+	ObjectID xr_subviewport;
+	uint64_t next_viewport_scan = 0;
+	static constexpr uint64_t VIEWPORT_SCAN_FRAMES = 30;
+	float render_scale_3d = 1.0f;
+	bool render_exact_3d = false; // the target is a whole multiple of the view
+	struct Root3D {
+		float scale = 1.0f; // Viewport.scaling_3d_scale
+		Viewport::Scaling3DMode mode = Viewport::SCALING_3D_MODE_BILINEAR;
+		float bias = 0.0f; // Viewport.texture_mipmap_bias
+		Viewport::ScreenSpaceAA aa = Viewport::SCREEN_SPACE_AA_DISABLED;
+		bool operator==(const Root3D &p_other) const {
+			return scale == p_other.scale && mode == p_other.mode && bias == p_other.bias && aa == p_other.aa;
+		}
+	};
+	bool root_3d_overridden = false; // the server has the plugin's values
+	Root3D root_3d_pushed; // what the plugin last set in the server
+	Root3D root_3d_game_seen; // the game's values at that time
+	uint32_t root_3d_generation = 0;
+	bool upscaler_replaced_logged = false; // once per session
+	bool smaa_replaced_logged = false; // once per session
+	// Viewport.scaling_3d_scale's range.
+	static constexpr float MIN_SCALE_3D = 0.1f;
+	static constexpr float MAX_SCALE_3D = 2.0f;
 	uint32_t view_count = 2;
 	Size2i wanted_size = Size2i(0, 0);
 	uint32_t wanted_views = 2;
@@ -286,10 +360,12 @@ private:
 	dxr::FrameViews frame_views;
 	bool rendered = false;
 	bool signalled_eye_tracking = false;
+	bool plain_ui_checked = false; // log_plain_ui() ran this session
 
 	// get_display_info(), rebuilt when what it reports changes.
 	mutable Dictionary display_info_cache;
 	mutable uint64_t display_info_key = 0;
+	mutable uint32_t display_info_root_3d = 0; // root_3d_generation of the cache
 
 	// For the log.
 	int64_t frames_submitted = 0;

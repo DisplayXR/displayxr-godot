@@ -8,6 +8,8 @@
 #include "dxr_platform.h"
 #include "dxr_settings.h"
 
+#include <godot_cpp/classes/canvas_layer.hpp>
+#include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
@@ -22,6 +24,7 @@
 #include <godot_cpp/variant/projection.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #ifdef _WIN32
 #include "dxr_d3d12.h"
@@ -35,6 +38,7 @@ const char *SETTING_MOVE_TO_DISPLAY = "displayxr/window/move_to_display";
 const char *SETTING_FULLSCREEN = "displayxr/window/fullscreen_on_display";
 const char *SETTING_DISABLE_VSYNC = "displayxr/rendering/disable_vsync";
 const char *SETTING_MODE_SWITCH_SECONDS = "displayxr/rendering/mode_switch_seconds";
+const char *SETTING_KEEP_2D_SIZE = "displayxr/rendering/keep_2d_size";
 // The Unity plugin's and the DisplayXR test apps' ramp.
 constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
 
@@ -76,6 +80,7 @@ DisplayXRInterface::~DisplayXRInterface() {
 void DisplayXRInterface::_bind_methods() {
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_singleton"), &DisplayXRInterface::get_singleton_ref);
 	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("is_runtime_available"), &DisplayXRInterface::is_runtime_available);
+	ClassDB::bind_static_method("DisplayXRInterface", D_METHOD("get_plugin_version"), &DisplayXRInterface::get_plugin_version);
 	ClassDB::bind_method(D_METHOD("is_session_running"), &DisplayXRInterface::is_session_running);
 	ClassDB::bind_method(D_METHOD("call_when_running", "callable"), &DisplayXRInterface::call_when_running);
 	ClassDB::bind_method(D_METHOD("is_display_3d"), &DisplayXRInterface::is_display_3d);
@@ -126,6 +131,7 @@ void DisplayXRInterface::register_project_settings() {
 	dxr::add_setting(SETTING_DISABLE_VSYNC, true);
 	dxr::add_setting(SETTING_PER_MONITOR_DPI, true);
 	dxr::add_setting(SETTING_MODE_SWITCH_SECONDS, DEFAULT_MODE_SWITCH_SECONDS, PROPERTY_HINT_RANGE, "0,2,0.01,suffix:s");
+	dxr::add_setting(SETTING_KEEP_2D_SIZE, true);
 	DisplayXRFeatures::register_project_settings();
 }
 
@@ -191,6 +197,7 @@ bool DisplayXRInterface::_initialize() {
 	if (!check_renderer()) {
 		return false;
 	}
+	keep_2d_size = get_setting_bool(SETTING_KEEP_2D_SIZE, true);
 
 	rd = RenderingServer::get_singleton()->get_rendering_device();
 	d3d_device = (ID3D12Device *)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0);
@@ -269,7 +276,7 @@ bool DisplayXRInterface::_initialize() {
 	}
 
 	update_render_target(true);
-	dxr::log_info("started.");
+	dxr::log_info("started (plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
 }
 
@@ -297,7 +304,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 		apply_queued_requests();
 		call_deferred("emit_signal", "session_started");
 	}
-	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ").");
+	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ", plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
 }
 
@@ -337,6 +344,8 @@ void DisplayXRInterface::_uninitialize() {
 
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
+	update_root_3d(false);
+	update_window_layers_target(false);
 	features.detach(initialized);
 	if (openxr_module) {
 		// Godot's session goes on without DisplayXR: the wrapper stops
@@ -355,6 +364,10 @@ void DisplayXRInterface::teardown() {
 	input.stop();
 	session.shutdown();
 	overlay.destroy();
+	rig_in_subviewport = false; // a rig says it again when it starts
+	rig_viewport = ObjectID();
+	xr_subviewport = ObjectID();
+	next_viewport_scan = 0;
 	// The runtime DLL stays loaded (see dxr_runtime.h).
 
 	XRServer *xr_server = XRServer::get_singleton();
@@ -378,10 +391,15 @@ void DisplayXRInterface::teardown() {
 	d3d_device = nullptr;
 	d3d_queue = nullptr;
 	render_size = Size2i(0, 0);
+	render_scale_3d = 1.0f;
+	render_exact_3d = false;
 	failed_size = Size2i(0, 0);
 	failed_views = 0;
 	frame_views.clear();
 	signalled_eye_tracking = false;
+	plain_ui_checked = false;
+	upscaler_replaced_logged = false;
+	smaa_replaced_logged = false;
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	stopped_since_ms = -1;
 	mode_switch.reset();
@@ -425,7 +443,7 @@ void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
 }
 
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	// Acted on once per desktop position: when the runtime first knows it, and
 	// again if the panel moves (another monitor layout, a hotplug).
 	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
@@ -450,16 +468,38 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 		return;
 	}
 	DisplayServer *ds = DisplayServer::get_singleton();
-	// The runtime's rect is in physical pixels, which Godot's own screen
-	// positions are only when the process became per-monitor DPI aware. So
-	// the monitor is found natively, per-monitor aware, and Godot moves the
-	// window by screen index, in its own coordinates (it also keeps its
-	// fullscreen state that way). The rect's centre, or the origin when only
-	// that is known.
+	// Godot moves the window by screen index, in its own coordinates (it also
+	// keeps its fullscreen state that way). The screen holding the rect's
+	// centre, or the origin when only that is known.
 	const Vector2i panel = info.desktop_width > 0 && info.desktop_height > 0
 			? Vector2i(info.desktop_left + info.desktop_width / 2, info.desktop_top + info.desktop_height / 2)
 			: Vector2i(info.desktop_left, info.desktop_top);
+#if defined(_WIN32)
+	// The runtime's rect is in physical pixels, which Godot's own screen
+	// positions are only when the process became per-monitor DPI aware. So
+	// the monitor is found natively, per-monitor aware.
 	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+#elif defined(__APPLE__)
+	// The runtime's rect is in CoreGraphics points from the main display's
+	// top-left; Godot's screen positions are scaled to the largest screen
+	// scale and start at the top-left of all screens. So the screen is found
+	// natively.
+	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
+#else
+	// On X11 Godot's screen positions are the desktop's physical pixels, as
+	// the runtime's rect is. Wayland does not let a window place itself.
+	if (ds->get_name() != "X11") {
+		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display.");
+		return;
+	}
+	int screen = -1;
+	for (int i = 0; i < ds->get_screen_count(); i++) {
+		if (Rect2i(ds->screen_get_position(i), ds->screen_get_size(i)).has_point(panel)) {
+			screen = i;
+			break;
+		}
+	}
+#endif
 	if (screen < 0 || screen >= ds->get_screen_count()) {
 		dxr::log_warn("no screen at the 3D display's position (", panel, "); the window stays where it is.");
 		return;
@@ -486,16 +526,46 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	}
 
 	// A 2x1 3D mode renders each eye at half width and half height; a 2D mode
-	// renders view 0 alone, at the window size. A display zone keeps this size:
-	// the main viewport's 2D units are the render target's (Godot sizes it to
-	// it), and without a render region (XRInterfaceExtension has none) a
-	// zone-sized target would rescale every Control while the zone is on. The
-	// zone's views are framed to the zone and the runtime scales them into it.
+	// renders view 0 alone, at the window size. Godot sizes the main
+	// viewport, and so its 2D units, to the render target, and
+	// XRInterfaceExtension has no render region. With keep_2d_size the target
+	// stays at the window size in every mode and the 3D scene renders at the
+	// view size through the root's 3D resolution scale (Godot scales it up
+	// into the target, the runtime down into the view), so Controls keep
+	// their size. Without it the target is the view size. A display zone
+	// keeps the size either way: the zone's views are framed to the zone and
+	// the runtime scales them into it.
+	// A SubViewport that renders the views (a rig's, or a plain XRCamera3D's)
+	// gets the target size, which the root's 3D scale does not reach: it gets
+	// the view size. Until a viewport renders them, the rig that starts the
+	// interface says where it is (it turns its viewport's XR on only once
+	// the interface runs).
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
-	const Size2i size(layout.width, layout.height);
+	Size2i size(layout.width, layout.height);
+	float scale_3d = 1.0f;
+	bool exact_3d = false;
+	const XrViewport xr_viewport = find_xr_viewport();
+	if (keep_2d_size && (xr_viewport == XR_VIEWPORT_ROOT || (xr_viewport == XR_VIEWPORT_NONE && !rig_in_subviewport))) {
+		// The larger axis ratio, so neither axis renders below the view (the
+		// other is then rendered larger and scaled down), up to 1: a mode whose
+		// view is larger than the window renders at the window's size, the
+		// target's, and the runtime scales it up (rendering more would only be
+		// scaled down into the target first). Godot truncates
+		// target * scale to whole pixels, so half a pixel of the larger window
+		// side more keeps an odd size from coming out one pixel short, while
+		// neither axis gains more than half a pixel (a whole multiple stays
+		// exact).
+		const float half_pixel = 0.5f / (float)std::max(window_w, window_h);
+		scale_3d = std::clamp(std::max((float)layout.width / (float)window_w, (float)layout.height / (float)window_h) + half_pixel, MIN_SCALE_3D, 1.0f);
+		// The window a whole multiple of the view on both axes.
+		exact_3d = window_w % layout.width == 0 && window_h % layout.height == 0 && window_w / layout.width == window_h / layout.height;
+		size = Size2i(window_w, window_h);
+	}
 	const uint32_t views_wanted = layout.views;
 
 	if (size == render_size && views_wanted == view_count && swapchain.is_valid()) {
+		render_scale_3d = scale_3d;
+		render_exact_3d = exact_3d;
 		wanted_frames = 0;
 		return;
 	}
@@ -512,12 +582,70 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 		return; // refused before; tried again when the wanted size changes
 	}
 	if (recreate_swapchain((uint32_t)size.x, (uint32_t)size.y, views_wanted)) {
+		render_scale_3d = scale_3d;
+		render_exact_3d = exact_3d;
 		failed_size = Size2i(0, 0);
 		failed_views = 0;
 	} else {
 		failed_size = size;
 		failed_views = views_wanted;
 	}
+}
+
+namespace {
+
+// Depth first and without allocations: a viewport under p_node (a
+// SubViewport or a Window) that renders XR.
+Viewport *find_xr_viewport_under(Node *p_node) {
+	const int32_t count = p_node->get_child_count(true);
+	for (int32_t i = 0; i < count; i++) {
+		Node *child = p_node->get_child(i, true);
+		Viewport *viewport = Object::cast_to<Viewport>(child);
+		if (viewport && viewport->is_using_xr()) {
+			return viewport;
+		}
+		if (Viewport *found = find_xr_viewport_under(child)) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+
+} // namespace
+
+DisplayXRInterface::XrViewport DisplayXRInterface::find_xr_viewport() {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return XR_VIEWPORT_NONE;
+	}
+	if (root->is_using_xr()) {
+		return XR_VIEWPORT_ROOT;
+	}
+	if (rig_viewport.is_valid()) {
+		const Viewport *rig_vp = Object::cast_to<Viewport>(ObjectDB::get_instance((uint64_t)rig_viewport));
+		if (rig_vp && rig_vp->is_inside_tree() && rig_vp->is_using_xr()) {
+			return XR_VIEWPORT_SUB;
+		}
+	}
+	if (xr_subviewport.is_valid()) {
+		const Viewport *known = Object::cast_to<Viewport>(ObjectDB::get_instance((uint64_t)xr_subviewport));
+		if (known && known->is_inside_tree() && known->is_using_xr()) {
+			return XR_VIEWPORT_SUB;
+		}
+		xr_subviewport = ObjectID();
+		next_viewport_scan = 0;
+	}
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (frame < next_viewport_scan) {
+		return XR_VIEWPORT_NONE;
+	}
+	next_viewport_scan = frame + VIEWPORT_SCAN_FRAMES;
+	if (const Viewport *found = find_xr_viewport_under(root)) {
+		xr_subviewport = ObjectID(found->get_instance_id());
+		return XR_VIEWPORT_SUB;
+	}
+	return XR_VIEWPORT_NONE;
 }
 
 bool DisplayXRInterface::recreate_swapchain(uint32_t p_width, uint32_t p_height, uint32_t p_layers) {
@@ -627,11 +755,7 @@ void DisplayXRInterface::update_mode_switch() {
 		// restores it on the next frame shown), 1 in 3D, eased in.
 		DisplayServer *ds = DisplayServer::get_singleton();
 		const bool minimized = ds && ds->window_get_mode() == DisplayServer::WINDOW_MODE_MINIMIZED;
-		// Without an active mode (a runtime without a mode table, which
-		// switches the hardware only) the 3D in effect is the last switch's.
-		const dxr::RenderingMode *mode = active_session().get_active_mode();
-		const bool in_3d = mode ? (mode->hardware_3d && mode->view_count >= 2) : mode_switch.get_target_3d();
-		if (!in_3d || minimized) {
+		if (!is_display_3d() || minimized) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}
@@ -685,6 +809,151 @@ void DisplayXRInterface::update_root_canvas(bool p_active) {
 	}
 }
 
+void DisplayXRInterface::update_root_3d(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	// The game's own settings. The plugin never writes the root's properties:
+	// it sets the rendering server's values only, so these stay the game's.
+	const float game_scale = root->get_scaling_3d_scale();
+	const Viewport::Scaling3DMode game_mode = root->get_scaling_3d_mode();
+	const float game_bias = root->get_texture_mipmap_bias();
+	const Viewport::ScreenSpaceAA game_aa = root->get_screen_space_aa();
+	const bool root_xr = p_active && root->is_using_xr();
+	const bool stereo = root_xr && (openxr_module || view_count > 1);
+
+	Root3D wanted = { game_scale, game_mode, game_bias, game_aa };
+	// keep_2d_size: the own session renders the 3D scene at the view size.
+	if (root_xr && keep_2d_size && !openxr_module) {
+		const float factor = render_scale_3d;
+		wanted.scale = std::clamp(game_scale * factor, MIN_SCALE_3D, MAX_SCALE_3D);
+		// Godot's default bilinear scaling, by a whole factor: nearest
+		// instead. The runtime scales the target back down to the view, which
+		// then gets the rendered pixels unchanged; bilinear both ways would
+		// soften them.
+		if (render_exact_3d && factor < 1.0f && game_scale == 1.0f && game_mode == Viewport::SCALING_3D_MODE_BILINEAR) {
+			wanted.mode = Viewport::SCALING_3D_MODE_NEAREST;
+		}
+		// Godot samples textures log2(scale) mips finer below scale 1, for
+		// upscalers that rebuild detail. Here the runtime scales the target
+		// back down to the view, so the textures want the bias of the game's
+		// own scale: Godot's extra for this one is taken back out.
+		// (The difference first: exactly the game's bias at its own scale.)
+		wanted.bias = game_bias + (std::log2(std::clamp(game_scale, MIN_SCALE_3D, 1.0f)) - std::log2(std::clamp(wanted.scale, MIN_SCALE_3D, 1.0f)));
+	}
+	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) and its SMAA
+	// write each view to the render target's own texture, not to the XR
+	// image: in stereo the views come out black on the own session and
+	// cropped on the OpenXR module. Bilinear and FXAA while the views render
+	// in stereo.
+	if (stereo && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
+		wanted.mode = Viewport::SCALING_3D_MODE_BILINEAR;
+		if (!upscaler_replaced_logged) {
+			upscaler_replaced_logged = true;
+			dxr::log_warn("Godot 4.8's ", game_mode == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
+					" scaling does not render stereo views: bilinear while the views render in stereo.");
+		}
+	}
+	if (stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
+		wanted.aa = Viewport::SCREEN_SPACE_AA_FXAA;
+		if (!smaa_replaced_logged) {
+			smaa_replaced_logged = true;
+			dxr::log_warn("Godot 4.8's SMAA can leave stereo views black: FXAA while the views render in stereo.");
+		}
+	}
+
+	const Root3D game = { game_scale, game_mode, game_bias, game_aa };
+	const bool override = !(wanted == game);
+	if (!override && !root_3d_overridden) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID viewport = root->get_viewport_rid();
+	// The game's setters write the server when a value changes (the scale's
+	// on every call), over the plugin's: those go back on top. Once the
+	// override ends, the game's own values go back.
+	const Root3D &to = override ? wanted : game;
+	const bool first = override != root_3d_overridden;
+	if (first || to.mode != root_3d_pushed.mode || game.mode != root_3d_game_seen.mode) {
+		rs->viewport_set_scaling_3d_mode(viewport, (RenderingServer::ViewportScaling3DMode)to.mode);
+	}
+	// Every frame: the server skips an unchanged scale.
+	rs->viewport_set_scaling_3d_scale(viewport, to.scale);
+	if (first || to.bias != root_3d_pushed.bias || game.bias != root_3d_game_seen.bias) {
+		rs->viewport_set_texture_mipmap_bias(viewport, to.bias);
+	}
+	if (first || to.aa != root_3d_pushed.aa || game.aa != root_3d_game_seen.aa) {
+		rs->viewport_set_screen_space_aa(viewport, (RenderingServer::ViewportScreenSpaceAA)to.aa);
+	}
+	if (first || !(to == root_3d_pushed)) {
+		root_3d_generation++; // get_display_info() reports it
+	}
+	root_3d_overridden = override;
+	root_3d_pushed = to;
+	root_3d_game_seen = game;
+}
+
+void DisplayXRInterface::update_window_layers_target(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!p_active || !root || !root->is_using_xr()) {
+		window_layers_target = RID();
+		return;
+	}
+	if (!root_render_target.is_valid()) {
+		root_render_target = RenderingServer::get_singleton()->viewport_get_render_target(root->get_viewport_rid());
+	}
+	window_layers_target = root_render_target;
+}
+
+void DisplayXRInterface::log_plain_ui() const {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return;
+	}
+	// A rig's views in a SubViewportContainer are not UI (the rig hides the
+	// container while they run). A node with a rig under it is not listed;
+	// the items under it are, as if they were at the top.
+	std::vector<const Node *> view_hosts;
+	const TypedArray<Node> cameras = root->find_children("*", "XRCamera3D", true, false);
+	for (int64_t i = 0; i < cameras.size(); i++) {
+		const Node *camera = Object::cast_to<Node>(cameras[i]);
+		for (const Node *up = camera ? camera->get_parent() : nullptr; up && up != root; up = up->get_parent()) {
+			view_hosts.push_back(up);
+		}
+	}
+	auto has_views = [&](const Node *p_node) {
+		return std::find(view_hosts.begin(), view_hosts.end(), p_node) != view_hosts.end();
+	};
+	PackedStringArray hidden;
+	const TypedArray<Node> layers = root->find_children("*", "CanvasLayer", true, false);
+	for (int64_t i = 0; i < layers.size(); i++) {
+		CanvasLayer *layer = Object::cast_to<CanvasLayer>(layers[i]);
+		if (layer && layer->get_viewport() == root && layer->is_visible() && !layer->get_custom_viewport() && !Object::cast_to<DisplayXRWindowUI>(layer) && !has_views(layer)) {
+			hidden.push_back(String("CanvasLayer ") + String(root->get_path_to(layer)));
+		}
+	}
+	// Controls and Node2Ds (a HUD) on the root canvas: the top-level ones.
+	const TypedArray<Node> items = root->find_children("*", "CanvasItem", true, false);
+	for (int64_t i = 0; i < items.size(); i++) {
+		CanvasItem *item = Object::cast_to<CanvasItem>(items[i]);
+		if (!item || item->get_viewport() != root || !item->is_visible_in_tree() || item->get_canvas_layer_node() || has_views(item)) {
+			continue;
+		}
+		const CanvasItem *parent = Object::cast_to<CanvasItem>(item->get_parent());
+		if (!parent || has_views(parent)) {
+			hidden.push_back(String(item->get_class()) + String(" ") + String(root->get_path_to(item)));
+		}
+	}
+	if (!hidden.is_empty()) {
+		dxr::log_warn("not shown while 3D runs (Godot draws no 2D into stereo views): ", String(", ").join(hidden),
+				". UI over the 3D views goes in a DisplayXRWindowUI.");
+	}
+}
+
 void DisplayXRInterface::_process() {
 	if (!initialized) {
 		return;
@@ -719,8 +988,17 @@ void DisplayXRInterface::_process() {
 			}
 		}
 	}
-	// After the render target: input and Controls use this frame's size.
+	// After the render target: input and Controls use this frame's size, and
+	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
+	update_root_3d(true);
+	update_window_layers_target(true);
+	// Once per session, at the first stereo frame (the own session draws 2D
+	// in its 2D mode; Godot's OpenXR module always renders both views).
+	if (!plain_ui_checked && (openxr_module || (view_count > 1 && swapchain.is_valid()))) {
+		plain_ui_checked = true;
+		log_plain_ui();
+	}
 	// A teardown above (session lost or stopped) is deferred, so this still
 	// runs on a valid interface. The runtime's event and the located views
 	// agree on the tracking state; whichever comes first signals it.
@@ -768,6 +1046,9 @@ void DisplayXRInterface::_post_draw_viewport(const RID &p_render_target, const R
 		return;
 	}
 	rendered = true;
+	if (!is_window_layers_target(p_render_target)) {
+		return;
+	}
 	// The window UI viewports were drawn before this one (Godot draws child
 	// viewports first); copy them into their layers in this frame's commands.
 	collect_window_layers(layer_sources);
@@ -935,6 +1216,10 @@ void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
 	}
 }
 
+String DisplayXRInterface::get_plugin_version() {
+	return String(DXR_PLUGIN_VERSION);
+}
+
 bool DisplayXRInterface::is_runtime_available() {
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		// Godot's OpenXR module owns the runtime: DisplayXR runs only on its
@@ -949,8 +1234,14 @@ bool DisplayXRInterface::is_session_running() const {
 }
 
 bool DisplayXRInterface::is_display_3d() const {
+	// The 3D in effect. Without an active mode (a runtime without a mode
+	// table, which switches the hardware only) it is the last switch's, so
+	// request_display_mode() and update_mode_switch() see the same.
 	const dxr::RenderingMode *m = active_session().get_active_mode();
-	return m && m->hardware_3d && m->view_count >= 2;
+	if (m) {
+		return m->hardware_3d && m->view_count >= 2;
+	}
+	return is_session_running() && mode_switch.get_target_3d();
 }
 
 void DisplayXRInterface::call_when_running(const Callable &p_callable) {
@@ -995,10 +1286,11 @@ Dictionary DisplayXRInterface::get_display_info() const {
 			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
 	// A copy: a Dictionary is shared, and a script's changes must not reach
 	// the cache.
-	if (key == display_info_key && !display_info_cache.is_empty()) {
+	if (key == display_info_key && root_3d_generation == display_info_root_3d && !display_info_cache.is_empty()) {
 		return display_info_cache.duplicate(true);
 	}
 	display_info_key = key;
+	display_info_root_3d = root_3d_generation;
 
 	const dxr::DisplayInfo &d = s.get_display_info();
 	Dictionary info;
@@ -1042,6 +1334,14 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["render_size"] = size;
 	info["view_count"] = (int64_t)active_view_count();
 	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
+	if (root_3d_overridden) {
+		Dictionary render_3d;
+		render_3d["scaling_3d_scale"] = root_3d_pushed.scale;
+		render_3d["scaling_3d_mode"] = (int64_t)root_3d_pushed.mode;
+		render_3d["texture_mipmap_bias"] = root_3d_pushed.bias;
+		render_3d["screen_space_aa"] = (int64_t)root_3d_pushed.aa;
+		info["render_3d"] = render_3d;
+	}
 	display_info_cache = info;
 	return info.duplicate(true);
 }

@@ -19,6 +19,10 @@ namespace dxr {
 // they are read from the process here.
 std::string command_line_value(const char *p_option);
 
+// The option p_option is on the process command line (before the game's own
+// arguments).
+bool command_line_has(const char *p_option);
+
 // Godot's --xr-mode argument: 1 = on, 0 = off, -1 = not given (or "default").
 int xr_mode_argument();
 
@@ -27,10 +31,12 @@ int xr_mode_argument();
 // expect one thread.
 bool is_render_thread_separate();
 
-// Godot's screen index (EnumDisplayMonitors order, as Godot's DisplayServer
-// counts them) of the monitor holding the virtual-desktop point p_x, p_y in
-// physical pixels, -1 if none. Looked up per-monitor DPI aware (thread scope),
-// so it holds whatever DPI awareness the process ended up with.
+// Godot's screen index of the monitor holding the desktop point p_x, p_y in
+// the runtime's desktop space, -1 if none (and on other platforms).
+// Windows: physical virtual-desktop pixels, in EnumDisplayMonitors order as
+// Godot counts monitors, looked up per-monitor DPI aware (thread scope), so it
+// holds whatever DPI awareness the process ended up with. macOS: CoreGraphics
+// global display points, in [NSScreen screens] order as Godot counts screens.
 int screen_at_desktop_point(int32_t p_x, int32_t p_y);
 
 // Points the runtime's D3D adapter choice at the adapter of p_luid (a packed
@@ -48,8 +54,9 @@ void steer_runtime_to_adapter(uint64_t p_luid);
 // Returns true when the process is per-monitor aware afterwards.
 bool make_process_per_monitor_dpi_aware();
 
-// The game's main window, found without Godot's DisplayServer. Null if not
-// found (and on platforms without a window binding).
+// The game's main window (an HWND), found without Godot's DisplayServer.
+// Null if not found, and off Windows (on X11 the child window finds Godot's
+// window itself).
 void *find_game_window();
 
 // Where the platform keeps the user's pictures (Windows: the Pictures known

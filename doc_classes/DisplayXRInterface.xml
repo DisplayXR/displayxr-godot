@@ -79,8 +79,9 @@
 				- [code]eye_tracking_modes[/code] ([PackedStringArray]): [code]"managed"[/code], [code]"manual"[/code], or empty if the display has no eye tracking.
 				- [code]default_eye_tracking_mode[/code] ([String]): the mode the display starts in. Only with eye tracking.
 				- [code]can_capture_atlas[/code] ([bool]): [method capture_atlas] works with this runtime.
-				- [code]render_size[/code] ([Vector2i]) and [code]view_count[/code] ([int]): the size of each view Godot renders now, and how many views.
+				- [code]render_size[/code] ([Vector2i]) and [code]view_count[/code] ([int]): the size of the render target Godot draws each view into now, and how many views. On the plugin's own session with [code]displayxr/rendering/keep_2d_size[/code] on, the 3D scene renders at [code]render_size[/code] times [code]render_3d.scaling_3d_scale[/code].
 				- [code]path[/code] ([String]): [code]"openxr_module"[/code] on Godot's OpenXR module, [code]"d3d12_direct"[/code] on the plugin's own session.
+				- [code]render_3d[/code] ([Dictionary]): only while the plugin renders the main viewport's 3D scene with other settings than the game's own (the 3D scale with [code]keep_2d_size[/code], bilinear for FSR 1 / MetalFX spatial and FXAA for SMAA in stereo). [code]scaling_3d_scale[/code] ([float]), [code]scaling_3d_mode[/code] ([enum Viewport.Scaling3DMode]), [code]texture_mipmap_bias[/code] ([float]) and [code]screen_space_aa[/code] ([enum Viewport.ScreenSpaceAA]), as Godot renders with them now. The plugin sets them in the rendering server only; the main viewport's own properties keep the game's values.
 			</description>
 		</method>
 		<method name="get_display_zone" qualifiers="const">
@@ -107,6 +108,12 @@
 				Returns the left and right tracked eye positions in metres from the display centre (+X right, +Y up, +Z toward the viewer), whatever the rig. Empty until the first views are located.
 			</description>
 		</method>
+		<method name="get_plugin_version" qualifiers="static">
+			<return type="String" />
+			<description>
+				Returns the plugin's version, for example [code]"0.1.0"[/code]. The log line written when DisplayXR starts shows it too.
+			</description>
+		</method>
 		<method name="get_singleton" qualifiers="static">
 			<return type="DisplayXRInterface" />
 			<description>
@@ -128,7 +135,7 @@
 		<method name="is_display_3d" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] while the display's active rendering mode is a 3D mode with two or more views.
+				Returns [code]true[/code] while the display's active rendering mode is a 3D mode with two or more views. On a runtime without a mode table, which switches only the display hardware, returns whether the last switch went to 3D (3D at the start).
 			</description>
 		</method>
 		<method name="is_display_zone_active" qualifiers="const">

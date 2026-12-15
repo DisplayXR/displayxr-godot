@@ -11,11 +11,13 @@
 #include <cstdlib>
 #include <vector>
 
-#ifdef _WIN32
+#if defined(_WIN32)
 #include "dxr_d3d12.h"
 #include <dxgi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#elif defined(__APPLE__)
+#include <crt_externs.h>
 #else
 #include <fstream>
 #include <iterator>
@@ -59,6 +61,19 @@ std::vector<std::string> process_arguments() {
 	return args;
 }
 
+#elif defined(__APPLE__)
+
+std::vector<std::string> process_arguments() {
+	// macOS has no /proc: the arguments the process started with.
+	std::vector<std::string> args;
+	const int count = *_NSGetArgc();
+	char **argv = *_NSGetArgv();
+	for (int i = 0; i < count && argv && argv[i]; i++) {
+		args.push_back(argv[i]);
+	}
+	return args;
+}
+
 #else
 
 std::vector<std::string> process_arguments() {
@@ -88,7 +103,7 @@ std::string command_line_value(const char *p_option) {
 	const std::vector<std::string> args = process_arguments();
 	std::string value;
 	for (size_t i = 0; i + 1 < args.size(); i++) {
-		if (args[i] == "--") {
+		if (args[i] == "--" || args[i] == "++") {
 			break; // the game's own arguments follow
 		}
 		if (args[i] == p_option) {
@@ -96,6 +111,19 @@ std::string command_line_value(const char *p_option) {
 		}
 	}
 	return value;
+}
+
+bool command_line_has(const char *p_option) {
+	const std::vector<std::string> args = process_arguments();
+	for (size_t i = 0; i < args.size(); i++) {
+		if (args[i] == "--" || args[i] == "++") {
+			break;
+		}
+		if (args[i] == p_option) {
+			return true;
+		}
+	}
+	return false;
 }
 
 int xr_mode_argument() {
@@ -286,9 +314,11 @@ void *find_game_window() {
 	return nullptr;
 }
 
+#ifndef __APPLE__ // dxr_platform_cocoa.mm
 int screen_at_desktop_point(int32_t, int32_t) {
 	return -1;
 }
+#endif
 
 void steer_runtime_to_adapter(uint64_t) {}
 
