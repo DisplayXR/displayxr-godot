@@ -134,10 +134,14 @@ public:
 	// the server-side size and setting it again at the viewport's size, with
 	// one view, rebuilds it.
 	static void rebuild_render_target(Viewport *p_viewport);
-	// From a rig before it starts the interface: it renders in a SubViewport,
-	// which the root viewport's 3D scale (keep_2d_size) does not reach. Used
-	// only until a viewport renders the views (see find_xr_viewport()).
-	void set_rig_in_subviewport(bool p_in_subviewport) { rig_in_subviewport = p_in_subviewport; }
+	// From a rig before it starts the interface: the viewport it renders in.
+	// Another than the root (a SubViewport or a Window) is not reached by the
+	// root viewport's 3D scale (keep_2d_size). find_xr_viewport() looks there
+	// first, so a rig's viewport is never searched for.
+	void set_rig_viewport(const Viewport *p_viewport, bool p_is_root) {
+		rig_in_subviewport = !p_is_root;
+		rig_viewport = p_viewport && !p_is_root ? ObjectID(p_viewport->get_instance_id()) : ObjectID();
+	}
 	// What the runtime says about the display (zero sizes until it knows).
 	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
 	// This frame's views (relative to the rig node), on either path.
@@ -294,9 +298,11 @@ private:
 	// the 3D scene renders at the view size, render_scale_3d of it.
 	bool keep_2d_size = true;
 	bool rig_in_subviewport = false; // the rig's viewport is not the root
-	// Which viewport renders the views: the root, a SubViewport (the last
-	// one found is kept; a search runs at most every VIEWPORT_SCAN_FRAMES
-	// frames while none is known), or none yet.
+	ObjectID rig_viewport; // the rig's viewport when it is not the root
+	// Which viewport renders the views: the root, another viewport (the
+	// rig's, or the last one found: for a plain XRCamera3D a search without
+	// allocations runs at most every VIEWPORT_SCAN_FRAMES frames while none
+	// is known), or none yet.
 	enum XrViewport {
 		XR_VIEWPORT_NONE,
 		XR_VIEWPORT_ROOT,

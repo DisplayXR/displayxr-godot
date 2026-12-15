@@ -206,7 +206,7 @@ bool DisplayXRRig::start() {
 	// only once the interface runs: Godot sizes an XR viewport to the running
 	// interface's target, and to nothing while none runs.
 	Viewport *viewport = get_viewport();
-	xr->set_rig_in_subviewport(viewport != get_tree()->get_root());
+	xr->set_rig_viewport(viewport, viewport == get_tree()->get_root());
 	if (!xr->is_initialized() && !xr->initialize()) {
 		return false; // stays a plain camera
 	}

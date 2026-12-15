@@ -364,6 +364,7 @@ void DisplayXRInterface::teardown() {
 	session.shutdown();
 	overlay.destroy();
 	rig_in_subviewport = false; // a rig says it again when it starts
+	rig_viewport = ObjectID();
 	xr_subviewport = ObjectID();
 	next_viewport_scan = 0;
 	// The runtime DLL stays loaded (see dxr_runtime.h).
@@ -590,6 +591,27 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	}
 }
 
+namespace {
+
+// Depth first and without allocations: a viewport under p_node (a
+// SubViewport or a Window) that renders XR.
+Viewport *find_xr_viewport_under(Node *p_node) {
+	const int32_t count = p_node->get_child_count(true);
+	for (int32_t i = 0; i < count; i++) {
+		Node *child = p_node->get_child(i, true);
+		Viewport *viewport = Object::cast_to<Viewport>(child);
+		if (viewport && viewport->is_using_xr()) {
+			return viewport;
+		}
+		if (Viewport *found = find_xr_viewport_under(child)) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+
+} // namespace
+
 DisplayXRInterface::XrViewport DisplayXRInterface::find_xr_viewport() {
 	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
 	Window *root = tree ? tree->get_root() : nullptr;
@@ -598,6 +620,12 @@ DisplayXRInterface::XrViewport DisplayXRInterface::find_xr_viewport() {
 	}
 	if (root->is_using_xr()) {
 		return XR_VIEWPORT_ROOT;
+	}
+	if (rig_viewport.is_valid()) {
+		const Viewport *rig_vp = Object::cast_to<Viewport>(ObjectDB::get_instance((uint64_t)rig_viewport));
+		if (rig_vp && rig_vp->is_inside_tree() && rig_vp->is_using_xr()) {
+			return XR_VIEWPORT_SUB;
+		}
 	}
 	if (xr_subviewport.is_valid()) {
 		const Viewport *known = Object::cast_to<Viewport>(ObjectDB::get_instance((uint64_t)xr_subviewport));
@@ -612,13 +640,9 @@ DisplayXRInterface::XrViewport DisplayXRInterface::find_xr_viewport() {
 		return XR_VIEWPORT_NONE;
 	}
 	next_viewport_scan = frame + VIEWPORT_SCAN_FRAMES;
-	const TypedArray<Node> found = root->find_children("*", "SubViewport", true, false);
-	for (int64_t i = 0; i < found.size(); i++) {
-		const Viewport *viewport = Object::cast_to<Viewport>(found[i]);
-		if (viewport && viewport->is_using_xr()) {
-			xr_subviewport = ObjectID(viewport->get_instance_id());
-			return XR_VIEWPORT_SUB;
-		}
+	if (const Viewport *found = find_xr_viewport_under(root)) {
+		xr_subviewport = ObjectID(found->get_instance_id());
+		return XR_VIEWPORT_SUB;
 	}
 	return XR_VIEWPORT_NONE;
 }
