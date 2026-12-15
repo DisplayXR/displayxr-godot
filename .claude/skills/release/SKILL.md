@@ -44,11 +44,14 @@ Stop and report if any of these fails:
 2. `git branch --show-current` is `main`, and `git pull --ff-only` succeeds.
 3. `git fetch --tags origin`, then `git tag -l vX.Y.Z` is empty.
 4. `gh release view vX.Y.Z -R DisplayXR/displayxr-godot` fails (no release).
-5. The new version is greater than the one in `VERSION`.
+5. The new version is greater than the one in `VERSION`, or equal to it
+   when no tag of that version exists yet (the first release: `VERSION`
+   already holds it, and step 2 leaves the file as it is).
 
 ## 2. Version, changelog, tag
 
-1. Write the version to `VERSION` (one line, no `v`).
+1. Write the version to `VERSION` (one line, no `v`), unless it is there
+   already.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD`
    (today) and add an empty `## Unreleased` above it. The release job uses
    that section as the release notes.
