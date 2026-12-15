@@ -39,6 +39,13 @@ constexpr int MAX_UNPICKABLE_HITS = 8;
 // Events queued between two physics frames, at most.
 constexpr size_t MAX_PICK_EVENTS = 64;
 
+// The project's physics/common/enable_object_picking, read once: Godot reads
+// it at start-up too.
+bool project_picks_objects() {
+	static const bool picks = (bool)dxr::get_setting("physics/common/enable_object_picking", true);
+	return picks;
+}
+
 bool is_pick_event(const Ref<InputEvent> &p_event) {
 	return Object::cast_to<InputEventMouse>(p_event.ptr()) || Object::cast_to<InputEventScreenDrag>(p_event.ptr()) ||
 			Object::cast_to<InputEventScreenTouch>(p_event.ptr());
@@ -193,7 +200,7 @@ void DisplayXRRig::update_picking_takeover() {
 	// game picks. Other viewports have only their own flag.
 	const bool root = viewport == get_tree()->get_root();
 	const bool wanted_by_game = viewport->get_physics_object_picking() || viewport->has_meta(PICKING_META) ||
-			(root && (bool)dxr::get_setting("physics/common/enable_object_picking", true));
+			(root && project_picks_objects());
 	if (!wanted_by_game) {
 		return; // the game keeps object picking off
 	}
