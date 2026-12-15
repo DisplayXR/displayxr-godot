@@ -415,8 +415,8 @@ void DisplayXRAutoConvergence::refresh_model() {
 	// window's aspect (Godot's swapchain on the OpenXR module path).
 	const Viewport *viewport = rig->get_viewport();
 	const Vector2 size = viewport ? viewport->get_screen_transform().basis_xform(rig->get_view_canvas().size) : Vector2();
-	const float aspect = size.y > 0.0f && size.x / size.y > 0.01f ? size.x / size.y : 16.0f / 9.0f;
-	const float tan_half_h = std::tan(rig->get_vertical_fov() * 0.5f * (float)(Math::PI / 180.0)) * aspect;
+	view_aspect = size.y > 0.0f && size.x / size.y > 0.01f ? size.x / size.y : 16.0f / 9.0f;
+	const float tan_half_h = std::tan(rig->get_vertical_fov() * 0.5f * (float)(Math::PI / 180.0)) * view_aspect;
 	k = ac::disparity_scale(ac::NOMINAL_IPD_M, tan_half_h);
 }
 
@@ -487,12 +487,17 @@ bool DisplayXRAutoConvergence::measure_rays(float &r_screen_q) {
 		rows--;
 	}
 
-	// The rays leave the centre eye through the rig's stereo frustum (the
-	// views it renders); depth is measured along the rig's forward axis from
-	// the node, where the convergence plane is measured from.
+	// As Unity's: the rays leave the node through the rig's authored frustum
+	// (its vertical fov, the canvas's aspect), and depth is measured along
+	// its forward axis, where the convergence plane is measured from. Not
+	// through the views it renders: those follow the tracked eyes and the
+	// convergence this node writes, so the grid would move with the head and
+	// with this node's own output, and the measurement would breathe.
 	const Transform3D camera = rig->get_camera_transform();
 	const Vector3 forward = -camera.basis.get_column(2);
-	const Vector3 origin = rig->project_stereo_ray_origin(Vector2(), DisplayXRRig::EYE_CENTER);
+	const Vector3 origin = camera.origin;
+	const float tan_v = std::tan(rig->get_vertical_fov() * 0.5f * (float)(Math::PI / 180.0));
+	const float tan_h = tan_v * view_aspect;
 	const float near_limit = ignore_nearer_than;
 	constexpr float MASKED = std::numeric_limits<float>::quiet_NaN();
 	ray_query->set_collision_mask(collision_mask);
@@ -503,7 +508,7 @@ bool DisplayXRAutoConvergence::measure_rays(float &r_screen_q) {
 		const float v = (r + 0.5f) / rows; // 0 = bottom
 		for (int c = 0; c < cols; c++) {
 			const float u = (c + 0.5f) / cols;
-			const Vector3 direction = rig->project_stereo_ray_normal(canvas.position + Vector2(u * size.x, (1.0f - v) * size.y), DisplayXRRig::EYE_CENTER);
+			const Vector3 direction = camera.basis.xform(Vector3((2.0f * u - 1.0f) * tan_h, (2.0f * v - 1.0f) * tan_v, -1.0f)).normalized();
 			ray_query->set_to(origin + direction * raycast_max_distance);
 			float q = 0.0f; // a miss is sky
 			if (space->intersect_ray_into(ray_query, ray_result)) {

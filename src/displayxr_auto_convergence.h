@@ -200,11 +200,13 @@ private:
 	bool was_gated = true;
 
 	// The disparity model, refreshed every frame: the content extremes of the
-	// last sample, the caps (view widths, after depth_scale) and k.
+	// last sample, the caps (view widths, after depth_scale), k, and the
+	// shape of the canvas the views frame (the rays' frustum).
 	float near_q = 0.0f;
 	float far_q = 0.0f;
 	bool have_extremes = false;
 	float k = 0.0f;
+	float view_aspect = 16.0f / 9.0f;
 	float cap_front = 0.0f;
 	float cap_behind = 0.0f;
 
