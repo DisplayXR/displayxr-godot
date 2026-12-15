@@ -112,6 +112,9 @@ public:
 	bool create(const Session &p_session, GraphicsApi p_api, uint32_t p_width, uint32_t p_height);
 
 	bool acquire() override {
+		if (acquired && waited) {
+			return true; // not released since: waiting again is out of order
+		}
 		if (!acquired) {
 			XrSwapchainImageAcquireInfo acquire_info = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
 			if (XR_FAILED(xrAcquireSwapchainImage_(handle, &acquire_info, &index))) {
@@ -421,6 +424,10 @@ void WindowLayers::retire(std::unique_ptr<LayerSwapchain> p_swapchain) {
 }
 
 void WindowLayers::render(const std::vector<WindowLayerSource> &p_sources) {
+	if (rendered) {
+		return; // a second XR viewport this frame: the images are acquired
+	}
+	rendered = true;
 	submitted.clear();
 	for (size_t i = 0; i < retired.size();) {
 		if (++retired[i].frames >= RETIRE_FRAMES) {
@@ -506,6 +513,7 @@ void WindowLayers::render_kind(const std::vector<WindowLayerSource> &p_sources, 
 }
 
 void WindowLayers::release() {
+	rendered = false;
 	for (Layer &layer : layers) {
 		if (layer.acquired) {
 			layer.swapchain->release();

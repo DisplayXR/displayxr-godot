@@ -89,13 +89,17 @@ public:
 
 	// Render thread, after Godot has drawn the frame: a swapchain per source
 	// (made or remade at the source's size), the source copied into it. The
-	// images stay acquired until release().
+	// images stay acquired until release(). Once a frame: Godot calls the
+	// post-draw hooks once per XR viewport, and later calls change nothing.
 	void render(const std::vector<WindowLayerSource> &p_sources);
 	// Releases the images render() acquired. Before xrEndFrame.
 	void release();
 	// Forgets last frame's layers; call when a frame starts, so a frame that
 	// does not reach render() submits none.
-	void begin_frame() { submitted.clear(); }
+	void begin_frame() {
+		submitted.clear();
+		rendered = false;
+	}
 
 	// The layers render() filled this frame, bottom first: Local2D layers,
 	// then window-space layers (the runtime's order after the projection).
@@ -136,6 +140,7 @@ private:
 	std::vector<Layer> layers;
 	std::vector<Retired> retired;
 	std::vector<const XrCompositionLayerBaseHeader *> submitted;
+	bool rendered = false; // render() ran since begin_frame() or release()
 };
 
 } // namespace dxr
