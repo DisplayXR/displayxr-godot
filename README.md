@@ -302,8 +302,10 @@ DisplayXR stops.
   whole multiple of the view (half of it on a display with two views side by
   side), Godot's default bilinear scaling is swapped for nearest: the runtime
   scales the target back down to the view, so the views get the rendered
-  pixels unchanged. The game's own scale and mode come back in 2D and when
-  DisplayXR stops. With the setting off the render target is the view size,
+  pixels unchanged. Godot's automatic texture mipmap bias for that scale is
+  taken back out of `Viewport.texture_mipmap_bias`, so textures look as they
+  would at the view size. The game's own scale, mode and bias come back in
+  2D and when DisplayXR stops. With the setting off the render target is the view size,
   and fixed-size Controls show larger in 3D than in 2D and change size at
   each switch. A display zone does not change the render target: the runtime
   scales the views into the zone.

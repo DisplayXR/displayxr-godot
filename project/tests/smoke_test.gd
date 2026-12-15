@@ -223,6 +223,13 @@ func _process(_delta: float) -> void:
 		first_visible = visible
 	elif visible != first_visible and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
 		failures.append("frame %d: the main viewport is %s in %s mode, %s before" % [frame, visible, "3D" if is_3d else "2D", first_visible])
+	# Below 3D scale 1 Godot samples textures log2(scale) mips finer; the own
+	# session takes that back out (the sample's own bias is 0, its scale 1).
+	if path == "d3d12_direct" and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
+		var scale_3d := get_viewport().scaling_3d_scale
+		var expected_bias := -log(scale_3d) / log(2.0) if scale_3d < 1.0 else 0.0
+		if absf(get_viewport().texture_mipmap_bias - expected_bias) > 0.001:
+			failures.append("frame %d: texture mipmap bias %f at 3D scale %f, %f expected" % [frame, get_viewport().texture_mipmap_bias, scale_3d, expected_bias])
 
 	if switches == 0:
 		check_once()

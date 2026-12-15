@@ -223,7 +223,8 @@ private:
 	// With keep_2d_size on the own session: the root viewport's 3D
 	// resolution scale is the game's own times the mode's view size over the
 	// render target, with nearest scaling for a whole factor from Godot's
-	// default. A value the game sets meanwhile becomes its own; the game's
+	// default, and the texture mipmap bias Godot adds for that scale taken
+	// back out. A value the game sets meanwhile becomes its own; the game's
 	// values are put back when XR stops.
 	void update_root_3d_scale(bool p_active);
 	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
@@ -298,6 +299,8 @@ private:
 	float scale_3d_applied = 1.0f; // the scale last set by the plugin
 	Viewport::Scaling3DMode scale_3d_mode_base = Viewport::SCALING_3D_MODE_BILINEAR;
 	Viewport::Scaling3DMode scale_3d_mode_applied = Viewport::SCALING_3D_MODE_BILINEAR;
+	float mip_bias_base = 0.0f; // the game's own Viewport.texture_mipmap_bias
+	float mip_bias_applied = 0.0f; // the bias last set by the plugin
 	// Viewport.scaling_3d_scale's range.
 	static constexpr float MIN_SCALE_3D = 0.1f;
 	static constexpr float MAX_SCALE_3D = 2.0f;

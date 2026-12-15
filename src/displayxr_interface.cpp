@@ -24,6 +24,7 @@
 #include <godot_cpp/variant/projection.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #ifdef _WIN32
 #include "dxr_d3d12.h"
@@ -760,10 +761,12 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 	}
 	const float current = root->get_scaling_3d_scale();
 	const Viewport::Scaling3DMode current_mode = root->get_scaling_3d_mode();
+	const float current_bias = root->get_texture_mipmap_bias();
 	if (p_active && keep_2d_size && !openxr_module && root->is_using_xr()) {
 		if (!scale_3d_set) {
 			scale_3d_base = current;
 			scale_3d_mode_base = current_mode;
+			mip_bias_base = current_bias;
 			scale_3d_set = true;
 		} else {
 			// A value the game set meanwhile is its own.
@@ -772,6 +775,9 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 			}
 			if (current_mode != scale_3d_mode_applied) {
 				scale_3d_mode_base = current_mode;
+			}
+			if (current_bias != mip_bias_applied) {
+				mip_bias_base = current_bias;
 			}
 		}
 		const float wanted = std::clamp(scale_3d_base * render_scale_3d, MIN_SCALE_3D, MAX_SCALE_3D);
@@ -786,8 +792,17 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 		if (wanted != current) {
 			root->set_scaling_3d_scale(wanted);
 		}
+		// Godot samples textures log2(scale) mips finer below scale 1, for
+		// upscalers that rebuild detail. Here the runtime scales the target
+		// back down to the view, so the textures want the bias of the game's
+		// own scale: Godot's extra for this one is taken back out.
+		const float bias = mip_bias_base + std::log2(std::clamp(scale_3d_base, MIN_SCALE_3D, 1.0f)) - std::log2(std::min(wanted, 1.0f));
+		if (bias != current_bias) {
+			root->set_texture_mipmap_bias(bias);
+		}
 		scale_3d_applied = wanted;
 		scale_3d_mode_applied = wanted_mode;
+		mip_bias_applied = bias;
 	} else if (scale_3d_set) {
 		scale_3d_set = false;
 		if (current_mode == scale_3d_mode_applied) {
@@ -795,6 +810,9 @@ void DisplayXRInterface::update_root_3d_scale(bool p_active) {
 		}
 		if (current == scale_3d_applied) {
 			root->set_scaling_3d_scale(scale_3d_base);
+		}
+		if (current_bias == mip_bias_applied) {
+			root->set_texture_mipmap_bias(mip_bias_base);
 		}
 	}
 }

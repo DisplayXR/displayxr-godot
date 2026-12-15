@@ -84,7 +84,8 @@ First version.
   mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
   their size across 2D/3D switches. 3D modes render the 3D scene at the view
   size through the root's 3D resolution scale, with nearest scaling for a
-  whole factor so the views get the rendered pixels unchanged.
+  whole factor so the views get the rendered pixels unchanged, and the
+  texture mipmap bias Godot adds for that scale taken back out.
 - Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`
   that is not a `DisplayXRWindowUI`, `Control`s on the root canvas): a
   project check rule for the main scene, and a log warning listing the
