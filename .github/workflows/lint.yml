@@ -1,13 +1,13 @@
 name: lint
 
+# Every pull request (stacked ones too) and pushes to main.
 on:
-  pull_request:
-    branches: [main]
+  pull_request: {}
   push:
     branches: [main]
 
 concurrency:
-  group: lint-${{ github.ref }}
+  group: lint-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
