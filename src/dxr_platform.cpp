@@ -148,7 +148,9 @@ bool make_process_per_monitor_dpi_aware() {
 
 void *find_game_window() {
 	// Godot's windows use the class "Engine". The main window is the first
-	// one Godot made; at session creation it is the only top-level one.
+	// one Godot made; at session creation it is the only top-level one. In
+	// the editor's Game tab it is owned by the editor's window, in another
+	// process; a window owned by one of ours is a popup.
 	struct Search {
 		DWORD pid;
 		HWND found;
@@ -158,8 +160,15 @@ void *find_game_window() {
 				Search *s = reinterpret_cast<Search *>(p_param);
 				DWORD pid = 0;
 				GetWindowThreadProcessId(p_hwnd, &pid);
-				if (pid != s->pid || GetParent(p_hwnd) != nullptr) {
+				if (pid != s->pid) {
 					return TRUE;
+				}
+				if (HWND owner = GetParent(p_hwnd)) {
+					DWORD owner_pid = 0;
+					GetWindowThreadProcessId(owner, &owner_pid);
+					if (owner_pid == s->pid) {
+						return TRUE;
+					}
 				}
 				wchar_t name[16] = {};
 				GetClassNameW(p_hwnd, name, 16);
