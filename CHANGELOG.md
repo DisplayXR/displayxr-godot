@@ -87,7 +87,8 @@ First version.
   whole factor so the views get the rendered pixels unchanged, and the
   texture mipmap bias Godot adds for that scale taken back out.
 - Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`
-  that is not a `DisplayXRWindowUI`, `Control`s on the root canvas): a
+  that is not a `DisplayXRWindowUI`, `Control`s and `Node2D`s on the root
+  canvas): a
   project check rule for the main scene, and a log warning listing the
   visible ones at the first stereo frame.
 - Version 0.1.0 (`VERSION`, `DisplayXRInterface.get_plugin_version()`, in the

@@ -861,11 +861,12 @@ void DisplayXRInterface::log_plain_ui() const {
 			hidden.push_back(String("CanvasLayer ") + String(root->get_path_to(layer)));
 		}
 	}
-	const TypedArray<Node> controls = root->find_children("*", "Control", true, false);
-	for (int64_t i = 0; i < controls.size(); i++) {
-		Control *control = Object::cast_to<Control>(controls[i]);
-		if (control && control->get_viewport() == root && control->is_visible_in_tree() && !control->get_canvas_layer_node() && !Object::cast_to<CanvasItem>(control->get_parent())) {
-			hidden.push_back(String("Control ") + String(root->get_path_to(control)));
+	// Controls and Node2Ds (a HUD) on the root canvas: the top-level ones.
+	const TypedArray<Node> items = root->find_children("*", "CanvasItem", true, false);
+	for (int64_t i = 0; i < items.size(); i++) {
+		CanvasItem *item = Object::cast_to<CanvasItem>(items[i]);
+		if (item && item->get_viewport() == root && item->is_visible_in_tree() && !item->get_canvas_layer_node() && !Object::cast_to<CanvasItem>(item->get_parent())) {
+			hidden.push_back(String(item->get_class()) + String(" ") + String(root->get_path_to(item)));
 		}
 	}
 	if (!hidden.is_empty()) {

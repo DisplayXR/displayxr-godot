@@ -547,10 +547,18 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 		}
 		const StringName type = p_state->get_node_type(i);
 		if (is_a(type, "CanvasLayer")) {
-			if (!off_root && !is_a(type, "DisplayXRWindowUI")) {
+			// A custom_viewport draws the layer in another viewport.
+			bool custom_viewport = false;
+			for (int32_t j = 0; j < p_state->get_node_property_count(i); j++) {
+				if (p_state->get_node_property_name(i, j) == StringName("custom_viewport")) {
+					const Variant value = p_state->get_node_property_value(i, j);
+					custom_viewport = value.get_type() == Variant::NODE_PATH ? !((NodePath)value).is_empty() : value.get_type() != Variant::NIL;
+				}
+			}
+			if (!off_root && !custom_viewport && !is_a(type, "DisplayXRWindowUI")) {
 				r_ui.layers.push_back(shown);
 			}
-		} else if (is_a(type, "Control") && !off_root && !parent_is_canvas_item) {
+		} else if ((is_a(type, "Control") || is_a(type, "Node2D")) && !off_root && !parent_is_canvas_item) {
 			r_ui.controls.push_back(shown);
 		}
 	}
@@ -570,7 +578,7 @@ String list_some(const PackedStringArray &p_items) {
 
 Finding check_plain_ui(const Context &p_context) {
 	Finding f = make("2D UI in 3D",
-			"Godot draws no 2D into the stereo views, so a plain CanvasLayer, and Controls on the root canvas, are not shown while 3D runs (on the plugin's own session they show in 2D only). UI over the 3D views goes in a DisplayXRWindowUI (or a DisplayXRLocal2D), which the runtime draws on top.");
+			"Godot draws no 2D into the stereo views, so a plain CanvasLayer, and Controls and Node2Ds on the root canvas, are not shown while 3D runs (on the plugin's own session they show in 2D only). UI over the 3D views goes in a DisplayXRWindowUI (or a DisplayXRLocal2D), which the runtime draws on top.");
 	const String main_scene = get_string("application/run/main_scene", String());
 	ResourceLoader *loader = ResourceLoader::get_singleton();
 	if (main_scene.is_empty() || !loader->exists(main_scene)) {
@@ -593,7 +601,7 @@ Finding check_plain_ui(const Context &p_context) {
 		detail += String("CanvasLayer ") + list_some(ui.layers) + String(" in ") + file + String(": change it to a DisplayXRWindowUI to show it in 3D.");
 	}
 	if (!ui.controls.is_empty()) {
-		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls on the root canvas: ") + list_some(ui.controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
+		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls or Node2Ds on the root canvas: ") + list_some(ui.controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
 	}
 	fail(f, DisplayXRProjectCheck::STATUS_WARNING, detail);
 	return f;
