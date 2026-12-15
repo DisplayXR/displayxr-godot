@@ -90,12 +90,16 @@ float ModeSwitch::update(float p_delta, bool &r_fire) {
 	return current;
 }
 
-void ModeSwitch::reset() {
+void ModeSwitch::snap(float p_factor) {
 	phase = PHASE_IDLE;
 	fire_pending = false;
 	fire_at_end = false;
-	from = to = current = 1.0f;
+	from = to = current = p_factor;
 	t = 1.0f;
+}
+
+void ModeSwitch::reset() {
+	snap(1.0f);
 }
 
 } // namespace dxr

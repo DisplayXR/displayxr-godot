@@ -26,6 +26,7 @@ var captured_modes := PackedStringArray()
 var pick_point := Vector2()
 var ran_when_running := false
 var pick_clicks := 0
+var click_frame := -1
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRDisplay
@@ -102,7 +103,8 @@ func check_once() -> void:
 func add_pick_target() -> void:
 	# A body 0.6 m in front of the rig (before the sample's objects), at the
 	# centre of the window. Godot turns its own object picking off in stereo;
-	# the rig's picking takes over.
+	# the rig's picking takes over. Placed in the mode it is clicked in: 2D
+	# frames from the display's centre axis, 3D from the viewer.
 	var rig: DisplayXRRig = get_viewport().get_camera_3d()
 	# Rig screen points are in the viewport's 2D units. While XR renders the
 	# window, the root canvas transform maps the mouse (window pixels) to them.
@@ -138,7 +140,7 @@ func print_pick_state() -> void:
 
 
 func click_pick_target() -> void:
-	# A frame later than the body: it is in the physics space by now. Sent in
+	# Frames later than the body: it is in the physics space by now. Sent in
 	# window pixels, as the mouse does, at the window's centre.
 	var at := Vector2(get_window().size) * 0.5
 	var click := InputEventMouseButton.new()
@@ -198,6 +200,8 @@ func _process(_delta: float) -> void:
 		if xr.get_display_info().get("can_capture_atlas", false) and not mode in captured_modes:
 			captured_modes.append(mode)
 			capture(mode)
+	if frame == click_frame:
+		click_pick_target()
 	if frame % wait_frames != 0:
 		return
 
@@ -214,9 +218,9 @@ func _process(_delta: float) -> void:
 
 	if switches == 0:
 		check_once()
-		add_pick_target()
 	elif switches == 1:
-		click_pick_target()
+		add_pick_target()
+		click_frame = frame + 2
 	elif switches == 2:
 		if pick_clicks != 1:
 			failures.append("%d click(s) reached the picking target, 1 expected" % pick_clicks)

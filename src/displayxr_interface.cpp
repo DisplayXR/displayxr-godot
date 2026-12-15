@@ -532,14 +532,16 @@ void DisplayXRInterface::emit_session_events(const std::vector<dxr::SessionEvent
 				if (mode_requested == (e.value != 0 ? 1 : 0)) {
 					mode_requested = -1;
 				}
-				if (e.value != 0 && !mode_switch.is_active() && mode_switch.get_factor() < 1.0f) {
-					// 3D from elsewhere (the runtime, another app) after a smooth
-					// switch to 2D: bring the disparity back.
-					mode_switch.request(true, true);
-				}
+				// A mode from elsewhere (the runtime, another app): the factor
+				// follows it in update_mode_switch().
 				emit_signal("display_mode_changed", e.value != 0);
 				break;
 			case dxr::SessionEvent::MODE_REQUEST_DENIED:
+				// A hidden window keeps the request: the runtime applies it
+				// when the window is seen again.
+				if (e.reason != DENIED_WINDOW_HIDDEN && mode_requested == e.value) {
+					mode_requested = -1;
+				}
 				emit_signal("display_mode_request_denied", e.value != 0,
 						e.reason >= DENIED_WORKSPACE_OWNS_MODE && e.reason <= DENIED_WINDOW_HIDDEN ? (ModeRequestDenial)e.reason : DENIED_UNKNOWN);
 				break;
@@ -590,6 +592,21 @@ void DisplayXRInterface::update_mode_switch() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
 	mode_switch_ticks_usec = now;
+	if (!mode_switch.is_active() && mode_requested < 0 && is_session_running()) {
+		// Between switches the factor is the 3D in effect: 0 in 2D (one eye at
+		// the canvas centre, as the switch to 2D leaves it), and while the
+		// window is minimized (the runtime drops the lens and, unreported,
+		// restores it on the next frame shown), 1 in 3D, eased in.
+		DisplayServer *ds = DisplayServer::get_singleton();
+		const bool minimized = ds && ds->window_get_mode() == DisplayServer::WINDOW_MODE_MINIMIZED;
+		if (!is_display_3d() || minimized) {
+			if (mode_switch.get_factor() != 0.0f) {
+				mode_switch.snap(0.0f);
+			}
+		} else if (mode_switch.get_factor() < 1.0f) {
+			mode_switch.request(true, true);
+		}
+	}
 	if (!mode_switch.is_active()) {
 		return;
 	}
@@ -876,8 +893,11 @@ void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSourc
 
 void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
 	rig = p_rig;
-	// The smooth 2D/3D switch ramps the disparity.
-	rig.ipd_factor *= mode_switch.get_factor();
+	// The smooth 2D/3D switch ramps the disparity, and the views' centre to
+	// the canvas centre, where 2D frames them.
+	const float factor = mode_switch.get_factor();
+	rig.ipd_factor *= factor;
+	rig.parallax_factor *= factor;
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		ext->set_rig(rig);
 	}

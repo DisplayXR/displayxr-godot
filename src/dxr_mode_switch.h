@@ -10,9 +10,10 @@
 //   2D -> 3D  the rendering mode is requested first (the first 3D frame is
 //             flat), then the disparity ramps up.
 //
-// The output is a factor on the rig's ipd (1 = the rig's own value). Driven by
-// real time, and retargetable mid-ramp: a 3D -> 2D that has not fired yet
-// turns back without ever switching.
+// The output is a factor on the rig's ipd and parallax (1 = the rig's own
+// values; 0 = one eye at the canvas centre, so the views do not move when the
+// mode changes). Driven by real time, and retargetable mid-ramp: a 3D -> 2D
+// that has not fired yet turns back without ever switching.
 
 #pragma once
 
@@ -36,6 +37,9 @@ public:
 	// Advances by p_delta seconds and returns the ipd factor for this frame.
 	// r_fire is true on exactly one update: request the rendering mode then.
 	float update(float p_delta, bool &r_fire);
+	// Sets the factor at once, with no switch running (e.g. 0 for a 2D mode
+	// the app did not ask for).
+	void snap(float p_factor);
 	void reset();
 
 	bool is_active() const { return phase != PHASE_IDLE; }
