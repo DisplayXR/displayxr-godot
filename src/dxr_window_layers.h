@@ -9,7 +9,8 @@
 // OpenXR swapchain of the same size, and the runtime composites the image
 // over the 3D views, across the whole window, at the node's disparity.
 // A DisplayXRLocal2D does the same for a rect of the window: the runtime
-// composites it flat, after the weave, and the display is 2D there.
+// composites it flat, after the weave, where a display that can switch part
+// of its lens is 2D.
 //
 // The swapchains are made here with plain OpenXR calls on the active session
 // (the plugin's own, or Godot's OpenXR module's), so their images can be

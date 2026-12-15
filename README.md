@@ -446,8 +446,10 @@ in fractions of the window (0 to 1, like Controls' anchors; empty = the whole
 window), as in the Unity plugin. Anchor its Controls at the same fractions to
 fill it. `get_pixel_rect()` is where it is in window pixels. While DisplayXR runs,
 the part of its canvas inside the rect is composited by the runtime after the
-weave, flat, at the rect's window pixels, and the display is 2D there. Where
-the canvas is transparent the 3D views show through. Its Controls keep their
+weave, flat, at the rect's window pixels; a display that can switch part of
+its lens is 2D there (one that switches only as a whole stays 3D, so keep
+text large and its backdrop opaque). Where the canvas is transparent the 3D
+views show through. Its Controls keep their
 input. Local2D layers go over the 3D views and under the `DisplayXRWindowUI`
 layers. They need `XR_DXR_local_3d_zone` (spec 4 or later); without it the node
 is drawn as a `DisplayXRWindowUI` layer over the whole window (no 2D region on

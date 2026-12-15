@@ -362,7 +362,8 @@ The SubViewport shows the main viewport's visible rect (its 2D units),
 stretched to its pixels. `DisplayXRLocal2D` does the same for the part of the
 canvas over its rect only, a SubViewport of the rect's window pixels, and
 submits an `XrCompositionLayerLocal2DDXR` there: the runtime composites it
-after the weave, flat, and the display is 2D under it. Local2D layers go under
+after the weave, flat, and a display that can switch part of its lens is 2D
+under it. Local2D layers go under
 the window-space layers. They need `XR_DXR_local_3d_zone` spec 4 or later
 (spec 4 moved its structure type values); without it a `DisplayXRLocal2D` is
 submitted as a window-space layer over the whole window, at disparity 0, so

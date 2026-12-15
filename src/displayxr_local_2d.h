@@ -4,8 +4,9 @@
 // DisplayXRLocal2D: a CanvasLayer whose canvas, inside `rect` (fractions of
 // the window), is shown flat (2D) over the 3D window while DisplayXR runs: an
 // XR_DXR_local_3d_zone Local2D layer. The runtime composites it after the
-// weave at the rect's window pixels, and the display is 2D under it (the 3D
-// views show through where the canvas is transparent).
+// weave at the rect's window pixels; a display that can switch part of its
+// lens is 2D under it (the 3D views show through where the canvas is
+// transparent).
 //
 // Like DisplayXRWindowUI, the canvas is drawn into an internal SubViewport
 // (only the rect's part of it) and the node stays in the main viewport, so

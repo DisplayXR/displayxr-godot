@@ -94,13 +94,20 @@ func make_note() -> void:
 	note = DisplayXRLocal2D.new()
 	note.rect = Rect2(0.68, 0.74, 0.28, 0.2)
 	note.visible = false
+	# An opaque backdrop and large text: a display whose lens switches only as
+	# a whole stays 3D under the note, and thin strokes break up there.
 	var frame := PanelContainer.new()
 	frame.anchor_left = note.rect.position.x
 	frame.anchor_top = note.rect.position.y
 	frame.anchor_right = note.rect.end.x
 	frame.anchor_bottom = note.rect.end.y
+	var backdrop := StyleBoxFlat.new()
+	backdrop.bg_color = Color(0.08, 0.08, 0.1)
+	backdrop.set_content_margin_all(12)
+	frame.add_theme_stylebox_override("panel", backdrop)
 	var text := Label.new()
-	text.text = "DisplayXRLocal2D: flat 2D over the 3D window. The display is 2D under this note."
+	text.text = "DisplayXRLocal2D: flat 2D over the 3D window, composited after the weave."
+	text.add_theme_font_size_override("font_size", 28)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	frame.add_child(text)
 	note.add_child(frame)
@@ -202,8 +209,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			note.visible = not note.visible
 			if note.visible:
 				get_tree().create_timer(0.5).timeout.connect(func() -> void:
-					if not note.is_layered():
-						print("DisplayXR sample: the note is not layered (no Local2D layers on this runtime, or 2D)"))
+					if note.get_pixel_rect().has_area():
+						print("DisplayXR sample: the note is a Local2D layer at ", note.get_pixel_rect())
+					elif note.is_layered():
+						print("DisplayXR sample: the note is a window layer (this runtime has no Local2D layers)")
+					else:
+						print("DisplayXR sample: the note is not layered (2D)"))
 		KEY_H:
 			print_trackers()
 
