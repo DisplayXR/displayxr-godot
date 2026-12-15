@@ -85,7 +85,10 @@ First version.
   their size across 2D/3D switches. 3D modes render the 3D scene at the view
   size through the root's 3D resolution scale, with nearest scaling for a
   whole factor so the views get the rendered pixels unchanged, and the
-  texture mipmap bias Godot adds for that scale taken back out.
+  texture mipmap bias Godot adds for that scale taken back out. There
+  `get_display_info().render_size` is the render target (the window's size),
+  no longer the view size: the 3D scene renders at `render_size` times the
+  root's `scaling_3d_scale`.
 - Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`
   that is not a `DisplayXRWindowUI`, `Control`s and `Node2D`s on the root
   canvas): a
@@ -102,10 +105,13 @@ First version.
   runtime still opens its own window.
 - macOS (Godot's OpenXR module, Metal or Vulkan): the runtime presents into
   a view over Godot's content view with `XR_DXR_cocoa_window_binding`; input
-  goes to Godot. Window UI layers work on Metal. The game window moves to the
-  3D display as on Windows. In the editor's Game tab the game has no window
-  of its own (`--embedded`), so the runtime shows it in a separate window.
-  The library is a universal `.framework` for macOS 11 or later, built in CI.
+  goes to Godot. Window UI layers are built for Metal too. The game window
+  moves to the 3D display as on Windows. In the editor's Game tab the game
+  has no window of its own (`--embedded`), so the runtime shows it in a
+  separate window. The library is a universal `.framework` for macOS 11 or
+  later, built in CI; it is neither signed nor notarized (the README and the
+  release notes say how to clear the quarantine flag). Like Linux and
+  Android, macOS is not tried on a 3D display yet.
 - Android exports with *XR Mode* OpenXR get the Khronos OpenXR loader and the
   manifest queries that let the game reach the DisplayXR runtime, run on the
   runtime's service (`com.displayxr.force_ipc`), and get the DisplayXR client

@@ -119,6 +119,9 @@ the API dump of Godot 4.8 (`godot --dump-extension-api`).
    `addons/displayxr/` (the Windows libraries are signed). Or build it (see
    [Building](#building)) and copy `project/addons/displayxr/`, with the
    libraries in `bin/`, into your project's `addons/` folder.
+   On macOS the `.framework` is neither signed nor notarized, so Gatekeeper
+   blocks it in a downloaded zip: in the project's folder run
+   `xattr -dr com.apple.quarantine addons/displayxr` once after unzipping.
 2. In **Project Settings**:
    - *XR > Shaders > Enabled*: on (Godot compiles its multiview shaders only
      with this on).

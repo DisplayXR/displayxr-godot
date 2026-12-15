@@ -181,6 +181,10 @@ jobs:
         run: |
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {p = 1; next} p && /^## /{exit} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "DisplayXR Godot plugin $VERSION" > notes.md
+          {
+            echo
+            echo "**macOS:** the \`.framework\` is neither signed nor notarized. After unzipping, run \`xattr -dr com.apple.quarantine addons/displayxr\` in the project's folder, or macOS blocks it."
+          } >> notes.md
           cat notes.md
 
       - name: Draft the GitHub Release
