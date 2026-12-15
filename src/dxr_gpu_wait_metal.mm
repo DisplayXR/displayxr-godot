@@ -15,6 +15,12 @@ void wait_metal_queue_idle(void *p_queue) {
 		return;
 	}
 	@autoreleasepool {
+		// Godot 4.8's Metal driver hands out an MTLCommandQueue. A later
+		// driver's queue (Metal 4) may not make command buffers this way:
+		// no wait then, rather than an unrecognized selector.
+		if (![(id)p_queue respondsToSelector:@selector(commandBuffer)]) {
+			return;
+		}
 		id<MTLCommandQueue> queue = (id<MTLCommandQueue>)p_queue;
 		// A queue runs its command buffers in the order they were committed:
 		// an empty one committed now completes after all of Godot's.
