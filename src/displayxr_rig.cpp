@@ -13,6 +13,8 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/sub_viewport.hpp>
+#include <godot_cpp/classes/sub_viewport_container.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/xr_origin3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -194,6 +196,8 @@ bool DisplayXRRig::start() {
 	make_current();
 	Viewport *viewport = get_viewport();
 	if (!viewport->is_using_xr()) {
+		const SubViewport *sub = Object::cast_to<SubViewport>(viewport);
+		viewport_view_count = sub ? sub->get_view_count() : 1;
 		viewport->set_use_xr(true);
 		enabled_viewport_xr = true;
 	}
@@ -229,10 +233,52 @@ void DisplayXRRig::detach() {
 		enabled_viewport_xr = false;
 		if (Viewport *viewport = get_viewport()) {
 			viewport->set_use_xr(false);
+			restore_view_count(viewport);
 		}
 	}
 	update_plain_camera();
+	set_server_projection();
 	apply_plain_eye();
+}
+
+void DisplayXRRig::restore_view_count(Viewport *p_viewport) const {
+	// XR gave the SubViewport the views' count, and turning XR off leaves
+	// it: two views over one camera view render nothing. A stretching
+	// container refuses a size change from here, so stretch is off for the
+	// moment (turning it back on sizes the viewport as before).
+	SubViewport *sub = Object::cast_to<SubViewport>(p_viewport);
+	if (!sub || sub->get_view_count() == viewport_view_count) {
+		return;
+	}
+	SubViewportContainer *container = Object::cast_to<SubViewportContainer>(sub->get_parent());
+	const bool stretch = container && container->is_stretch_enabled();
+	if (stretch) {
+		container->set_stretch(false);
+	}
+	sub->set_view_count(viewport_view_count);
+	if (stretch) {
+		container->set_stretch(true);
+	}
+}
+
+void DisplayXRRig::set_server_projection() {
+	// XRCamera3D gave the rendering server's camera the views' projections,
+	// two in stereo, and Camera3D sets its own again only when a value
+	// changes. A rig that stopped in 3D would keep two views over a viewport
+	// that has one again, and Godot would render nothing.
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID camera = get_camera_rid();
+	switch (get_projection()) {
+		case PROJECTION_PERSPECTIVE:
+			rs->camera_set_perspective(camera, get_fov(), get_near(), get_far());
+			break;
+		case PROJECTION_ORTHOGONAL:
+			rs->camera_set_orthogonal(camera, get_size(), get_near(), get_far());
+			break;
+		case PROJECTION_FRUSTUM:
+			rs->camera_set_frustum(camera, get_size(), get_frustum_offset(), get_near(), get_far());
+			break;
+	}
 }
 
 void DisplayXRRig::push_rig(DisplayXRInterface *p_xr) const {

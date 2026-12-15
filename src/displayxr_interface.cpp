@@ -396,8 +396,14 @@ void DisplayXRInterface::teardown() {
 		frames_empty = 0;
 		// Back to a plain 2D view in the game window.
 		SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
-		if (tree && tree->get_root()) {
-			tree->get_root()->set_use_xr(false);
+		Window *root = tree ? tree->get_root() : nullptr;
+		if (root && root->is_using_xr()) {
+			root->set_use_xr(false);
+			// Godot sizes the window's viewport to the window again only at
+			// its next size change; until then it keeps the views' count
+			// (two in 3D) over one camera view and renders nothing.
+			// Setting a content scale value (the same one) resizes it now.
+			root->set_content_scale_mode(root->get_content_scale_mode());
 		}
 		dxr::log_info("stopped.");
 	}

@@ -121,6 +121,11 @@ private:
 	// queries agree) and, for an eye off the node, the rendering server's
 	// camera transform.
 	void update_plain_camera();
+	// The plain camera's projection on the rendering server's camera, also
+	// where Camera3D's own state did not change.
+	void set_server_projection();
+	// A SubViewport's view count back to the one it had before XR.
+	void restore_view_count(Viewport *p_viewport) const;
 	void apply_plain_eye();
 	// While DisplayXR renders through this rig: the rendering server's camera
 	// at the views' render origin (dxr::FrameViews::render_origin()), the
@@ -152,6 +157,7 @@ private:
 	bool xr_active = false;
 	// This rig turned on its viewport's XR mode (start()) and turns it off.
 	bool enabled_viewport_xr = false;
+	int viewport_view_count = 1; // a SubViewport's view count before XR
 	// The plain eye relative to the node, and whether the rendering server's
 	// camera transform carries it.
 	Transform3D plain_eye;
