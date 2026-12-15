@@ -156,6 +156,7 @@ private:
 	bool cursor_logged = false;
 	bool unsupported_logged = false;
 	int cursor_transitions_logged = 0;
+	bool auto_on_colliders = false; // Auto found a collider: casts from now on
 	// The mouse mode the OS cursor was hidden from, and the one set.
 	bool os_cursor_hidden = false;
 	Input::MouseMode hidden_from = Input::MOUSE_MODE_VISIBLE;

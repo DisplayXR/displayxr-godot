@@ -35,8 +35,9 @@ const char *source_name(int p_source) {
 	}
 }
 
-// Logged willDraw changes per session, at most.
-constexpr int MAX_LOGGED_TRANSITIONS = 16;
+// Logged willDraw changes per session: the first lift and the first return
+// to the glass. The cursor_depth_shown_changed signal reports every one.
+constexpr int MAX_LOGGED_TRANSITIONS = 2;
 
 } // namespace
 
@@ -109,6 +110,7 @@ void DisplayXRFeatures::detach(bool p_signal) {
 	cursor_logged = false;
 	unsupported_logged = false;
 	cursor_transitions_logged = 0;
+	auto_on_colliders = false;
 	zone.detach();
 	zone_canvas = Rect2();
 	session = nullptr;
@@ -168,6 +170,7 @@ void DisplayXRFeatures::before_locate(XrViewLocateInfo &r_locate, XrViewState &r
 	const Requests &req = requests();
 	if (!req.cursor_enabled) {
 		cursor_state = CURSOR_OFF;
+		auto_on_colliders = false;
 		return;
 	}
 	const uint32_t spec = extensions.cursor_depth;
@@ -188,18 +191,29 @@ void DisplayXRFeatures::before_locate(XrViewLocateInfo &r_locate, XrViewState &r
 		return;
 	}
 
-	// A hit point the script set wins; Auto measures where the runtime can
-	// (not in a zones frame, where it reports no content), else casts rays.
+	// A hit point the script set wins. Auto casts rays at the game's
+	// colliders and, until a cast first finds one, lets the runtime measure
+	// (where it can: not in a zones frame, where it reports no content). Once
+	// the casts work it stays on them for the session, as Unity's Auto stays
+	// on scene depth: "nothing under the cursor" is an answer too. Measuring
+	// fails on flat colours, so flipping back would lift and sink the cursor.
 	dxr::CursorDepthChain::Source source = dxr::CursorDepthChain::SOURCE_APP_POINT;
 	bool has_content = false;
 	Vector3 nearest;
 	if (!manual_point(has_content, nearest)) {
-		const bool measure = req.cursor_source == CURSOR_SOURCE_MEASURED ||
-				(req.cursor_source == CURSOR_SOURCE_AUTO && can_measure && !zone.is_active());
-		if (measure) {
+		if (req.cursor_source == CURSOR_SOURCE_MEASURED) {
 			source = dxr::CursorDepthChain::SOURCE_MEASURED;
 		} else {
 			has_content = cast_footprint(uv, nearest);
+			if (req.cursor_source == CURSOR_SOURCE_AUTO && has_content && !auto_on_colliders) {
+				auto_on_colliders = true;
+				if (cursor_logged) {
+					dxr::log_info("depth cursor: auto now uses the game's colliders.");
+				}
+			}
+			if (req.cursor_source == CURSOR_SOURCE_AUTO && !auto_on_colliders && can_measure && !zone.is_active()) {
+				source = dxr::CursorDepthChain::SOURCE_MEASURED;
+			}
 		}
 	}
 	if (locate_space != XR_NULL_HANDLE) {

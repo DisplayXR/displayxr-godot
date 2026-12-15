@@ -306,7 +306,7 @@
 			The window is hidden. The request is not lost: the runtime applies it when the window is seen again.
 		</constant>
 		<constant name="CURSOR_DEPTH_SOURCE_AUTO" value="0" enum="CursorDepthSource">
-			Measured by the runtime where it can (XR_DXR_cursor_depth spec 7, and no display zone active); otherwise [constant CURSOR_DEPTH_SOURCE_PHYSICS].
+			[constant CURSOR_DEPTH_SOURCE_PHYSICS] once its rays have hit a body under the cursor, and from then on for the session: no hit is an answer too, and measuring fails on flat colours. Until then measured by the runtime where it can (XR_DXR_cursor_depth spec 7, and no display zone active); otherwise Physics.
 		</constant>
 		<constant name="CURSOR_DEPTH_SOURCE_MEASURED" value="1" enum="CursorDepthSource">
 			The runtime measures the depth from the two rendered views under the cursor. Needs XR_DXR_cursor_depth spec 7; with an older runtime the state is [constant CURSOR_DEPTH_UNSUPPORTED].

@@ -406,7 +406,7 @@ xr.set_cursor_depth_source(DisplayXRInterface.CURSOR_DEPTH_SOURCE_PHYSICS)
 
 | Source | Depth under the cursor |
 |---|---|
-| `CURSOR_DEPTH_SOURCE_AUTO` | Measured by the runtime (spec 7+), except in a display zone, where it is Physics. |
+| `CURSOR_DEPTH_SOURCE_AUTO` | Physics once a ray has hit a body under the cursor, for the rest of the session. Until then measured by the runtime (spec 7+; in a display zone, Physics). |
 | `CURSOR_DEPTH_SOURCE_MEASURED` | The runtime matches the two rendered views under the cursor (spec 7+). |
 | `CURSOR_DEPTH_SOURCE_PHYSICS` | Rays from both eyes through the cursor footprint against the 3D bodies in the current DisplayXR rig's world (`displayxr/cursor_depth/collision_mask`). |
 
