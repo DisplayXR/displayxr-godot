@@ -276,15 +276,19 @@ sets is overwritten each frame, and the game's own value comes back when
 DisplayXR stops.
 
 - On Godot's OpenXR module path the render target is the swapchain, which
-  keeps one size for the session.
+  keeps one size for the session, so the 2D units stay put across a 2D/3D
+  switch. Godot renders only a region of it per view: the view size of the
+  display mode, or of the display zone (`get_display_info().render_size`).
 - On the plugin's own session it is the view size of the display mode: the
   window in 2D, half of it in 3D on a display with two views side by side.
-  Controls with a fixed size then show larger in 3D than in 2D. Anchor them,
-  or scale them from the viewport's size.
+  Controls with a fixed size then show larger in 3D than in 2D, and change
+  size at each switch. Anchor them, or scale them from the viewport's size.
+  A display zone does not change it: the runtime scales the views into the
+  zone.
 
-A display zone changes neither. The zone's rect is in window pixels and a
-`DisplayXRLocal2D` rect in fractions of the window, so both stay put on the
-screen when the units change.
+The zone's rect is in window pixels and a `DisplayXRLocal2D` rect in
+fractions of the window, so both stay put on the screen when the units
+change.
 
 ### Editor gizmos
 
@@ -359,7 +363,7 @@ func _ready() -> void:
 | `get_eye_positions()` | `PackedVector3Array`: the left and right eye relative to the current rig node, in its local space. Empty before the first frame. |
 | `get_viewer_position()` | `Vector3`: the point between the eyes, in the rig node's local space. Use `rig.to_global()` for world space. |
 | `get_physical_eye_positions()` | `PackedVector3Array`: the eyes in metres from the display centre (+X right, +Y up, +Z towards the viewer), whatever the rig. |
-| `capture_atlas(path_prefix := "", projection_only := true)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<tiles>_<cols>x<rows>.png` (`tiles` = cols × rows). The default prefix is `<Pictures>/DisplayXR/<project name>-<n>`, numbered after the captures already there, as in the Unity plugin. `projection_only` leaves out layers drawn on top of the 3D views (`DisplayXRWindowUI`). Returns a Dictionary (`path`, `path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. |
+| `capture_atlas(path_prefix := "", projection_only := true)` | Saves the next woven frame's atlas (all views tiled) as `<path_prefix>_atlas_<tiles>_<cols>x<rows>.png` (`tiles` = cols × rows). The default prefix is `<Pictures>/DisplayXR/<project name>-<n>`, numbered after the captures already there, as in the Unity plugin. `projection_only` leaves out layers drawn on top of the 3D views (`DisplayXRWindowUI`). Returns a Dictionary (`path`, `path_prefix`, `atlas_size`, `view_size`, `tiles`), empty if the runtime cannot capture. The sizes are the runtime's when asked (on Godot's OpenXR module path, its per-view swapchain); the PNG holds the views rendered and can be smaller. |
 
 `get_display_info()` keys:
 
