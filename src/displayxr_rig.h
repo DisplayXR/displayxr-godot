@@ -53,6 +53,8 @@ public:
 		EYE_RIGHT,
 	};
 
+	DisplayXRRig();
+
 	PackedStringArray _get_configuration_warnings() const override;
 
 	void set_auto_start(bool p_enabled) { auto_start = p_enabled; }

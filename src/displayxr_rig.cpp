@@ -89,11 +89,20 @@ void DisplayXRRig::_bind_methods() {
 	BIND_ENUM_CONSTANT(EYE_RIGHT);
 }
 
+DisplayXRRig::DisplayXRRig() {
+	// Until DisplayXR starts, a tracker nothing provides yet. Godot's OpenXR
+	// module runs its "head" tracker from launch: following it, this camera
+	// would take two views in a plain viewport and move to the head pose.
+	set_tracker(StringName(DisplayXROpenXRExtension::RIG_TRACKER));
+}
+
 void DisplayXRRig::_validate_property(PropertyInfo &p_property) const {
 	// The rig owns the projection: its own fov / display values set it, and
-	// the views come from the runtime. It frames by height.
+	// the views come from the runtime. It frames by height. It picks its
+	// tracker too (attach()).
 	if (p_property.name == StringName("fov") || p_property.name == StringName("projection") ||
-			p_property.name == StringName("size") || p_property.name == StringName("frustum_offset")) {
+			p_property.name == StringName("size") || p_property.name == StringName("frustum_offset") ||
+			p_property.name == StringName("tracker")) {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	} else if (p_property.name == StringName("keep_aspect")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
