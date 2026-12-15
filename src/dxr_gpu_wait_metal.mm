@@ -1,0 +1,27 @@
+// Copyright 2026, The DisplayXR Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Waiting for Godot's Metal command queue (macOS), for dxr::wait_gpu_idle().
+// Built without ARC, as the other .mm files.
+
+#include "dxr_window_layers.h"
+
+#import <Metal/Metal.h>
+
+namespace dxr {
+
+void wait_metal_queue_idle(void *p_queue) {
+	if (!p_queue) {
+		return;
+	}
+	@autoreleasepool {
+		id<MTLCommandQueue> queue = (id<MTLCommandQueue>)p_queue;
+		// A queue runs its command buffers in the order they were committed:
+		// an empty one committed now completes after all of Godot's.
+		id<MTLCommandBuffer> buffer = [queue commandBuffer];
+		[buffer commit];
+		[buffer waitUntilCompleted];
+	}
+}
+
+} // namespace dxr

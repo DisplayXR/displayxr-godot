@@ -374,8 +374,11 @@ void wait_gpu_idle(GraphicsApi p_api) {
 				(ID3D12CommandQueue *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
 		return;
 	}
-	if (p_api != GraphicsApi::VULKAN) {
-		return; // Metal: no wait here yet
+	if (p_api == GraphicsApi::METAL) {
+#ifdef __APPLE__
+		wait_metal_queue_idle((void *)(uintptr_t)rd->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_COMMAND_QUEUE, RID(), 0));
+#endif
+		return;
 	}
 	// Vulkan: through the loader Godot loaded, so the runtime's layers see it.
 	using PFN_vkDeviceWaitIdle = int32_t(XRAPI_PTR *)(void *);

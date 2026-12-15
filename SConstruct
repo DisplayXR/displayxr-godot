@@ -46,8 +46,9 @@ elif env["platform"] == "linux":
     env.Append(LIBS=["dl"])
 elif env["platform"] == "macos":
     # The child view (dxr_overlay_cocoa.mm), built without ARC.
-    # CoreGraphics for the screen lookup (dxr_platform_cocoa.mm).
-    env.Append(LINKFLAGS=["-framework", "AppKit", "-framework", "QuartzCore", "-framework", "CoreGraphics"])
+    # CoreGraphics for the screen lookup (dxr_platform_cocoa.mm), Metal for
+    # the GPU wait before window layer swapchains go (dxr_gpu_wait_metal.mm).
+    env.Append(LINKFLAGS=["-framework", "AppKit", "-framework", "QuartzCore", "-framework", "CoreGraphics", "-framework", "Metal"])
 
 sources = Glob("src/*.cpp")
 if env["platform"] == "macos":
