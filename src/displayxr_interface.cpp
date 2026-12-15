@@ -543,7 +543,10 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	const XrViewport xr_viewport = find_xr_viewport();
 	if (keep_2d_size && (xr_viewport == XR_VIEWPORT_ROOT || (xr_viewport == XR_VIEWPORT_NONE && !rig_in_subviewport))) {
 		// The larger axis ratio, so neither axis renders below the view (the
-		// other is then rendered larger and scaled down). Godot truncates
+		// other is then rendered larger and scaled down), up to 1: a mode whose
+		// view is larger than the window renders at the window's size, the
+		// target's, and the runtime scales it up (rendering more would only be
+		// scaled down into the target first). Godot truncates
 		// target * scale to whole pixels, so half a pixel of the larger window
 		// side more keeps an odd size from coming out one pixel short, while
 		// neither axis gains more than half a pixel (a whole multiple stays

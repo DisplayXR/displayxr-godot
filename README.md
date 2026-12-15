@@ -296,9 +296,10 @@ DisplayXR stops.
 - On the plugin's own session it is the window's size in every display
   mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
   their size when the display switches between 2D and 3D. In 3D the 3D scene
-  renders at the view size of the mode through the root viewport's 3D
-  resolution scale (`Viewport.scaling_3d_scale`, multiplied with the game's
-  own), and Godot scales it up into the render target. When the window is a
+  renders at the view size of the mode (at most the window's) through the
+  root viewport's 3D resolution scale (`Viewport.scaling_3d_scale`,
+  multiplied with the game's own), and Godot scales it up into the render
+  target. When the window is a
   whole multiple of the view (half of it on a display with two views side by
   side), Godot's default bilinear scaling is swapped for nearest: the runtime
   scales the target back down to the view, so the views get the rendered
