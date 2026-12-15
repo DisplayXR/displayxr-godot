@@ -328,9 +328,10 @@ view of Godot's window, as in the Unity plugin, and bound with
 layer underneath. `hitTest:` returns nil, so the mouse goes to Godot's view;
 the view never becomes first responder, so the keyboard stays with Godot. It
 follows the content view through its autoresizing mask, and the render region
-is its bounds in backing (physical) pixels. Because the bound view is not the
-window's content view, the runtime leaves the window's drag and resize to
-AppKit (`XR_DXR_cocoa_window_binding` spec 8). AppKit is used on the main
+is its bounds in backing (physical) pixels. The runtime takes a window's drag
+and resize over only when the bound view is the window's content view
+(`XR_DXR_cocoa_window_binding` spec 8; older runtimes never do), so AppKit
+keeps them here. AppKit is used on the main
 thread only. Window UI layers use `XR_KHR_metal_enable` swapchain images on
 Godot's Metal driver.
 
