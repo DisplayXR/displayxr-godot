@@ -421,13 +421,17 @@ did not ask for (the display's own button) brings the scale back up.
 multiview viewport, so while DisplayXR runs the node points its canvas at an
 internal `SubViewport` (`CanvasLayer.custom_viewport`) of the window's size
 times `resolution_scale`. The node stays in the main viewport, so its
-Controls get input as in any `CanvasLayer`. Each frame, after Godot has drawn,
+Controls get input as in any `CanvasLayer`. Once a frame, in a post-draw hook,
 `dxr::WindowLayers` copies each layer's viewport texture into a one-image
 OpenXR swapchain of the same size (made with plain OpenXR calls on the active
 session; a RenderingDevice copy on D3D12 and Vulkan, `glCopyImageSubData` on
 Compatibility) and submits it as an `XrCompositionLayerWindowSpaceDXR` over the
-projection layer, across the whole window at the node's disparity. Layers go
-bottom first by canvas layer. The own session appends them to its
+projection layer, across the whole window at the node's disparity. The copy
+runs at the main viewport's post-draw while it draws XR: Godot draws it after
+every SubViewport, so the layers show this frame's UI. With the rig in a
+SubViewport and the main viewport not on XR, it runs at the first XR
+viewport's, and a layer's SubViewport that Godot draws after that one shows a
+frame late. Layers go bottom first by canvas layer. The own session appends them to its
 `xrEndFrame`; on the OpenXR module path the wrapper is a composition layer
 provider. A new window size is applied after 3 stable frames.
 

@@ -158,6 +158,15 @@ public:
 	bool are_window_layers_active() const;
 	// This frame's window layers, bottom first.
 	void collect_window_layers(std::vector<dxr::WindowLayerSource> &r_sources) const;
+	// Whether the post-draw hook of this XR viewport (by render target) copies
+	// the window layers. While the main viewport draws XR, its hook: Godot
+	// draws it after every SubViewport, so the layers show this frame's
+	// window UI. Otherwise (a rig in a SubViewport) the first XR viewport's
+	// hook of the frame; a window UI SubViewport that Godot draws after that
+	// viewport shows one frame late, which is accepted.
+	bool is_window_layers_target(const RID &p_render_target) const {
+		return !window_layers_target.is_valid() || p_render_target == window_layers_target;
+	}
 
 	// --- Depth-aware cursor, display zone, Local2D (displayxr_interface_features.cpp).
 	enum CursorDepthSource {
@@ -233,6 +242,9 @@ private:
 	// In stereo, FSR 1 / MetalFX spatial become bilinear and SMAA FXAA. The
 	// game's own values go back when none of that applies.
 	void update_root_3d(bool p_active);
+	// The main viewport's render target while it draws XR, else none: see
+	// is_window_layers_target().
+	void update_window_layers_target(bool p_active);
 	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
 	// not draw into stereo views (not DisplayXRWindowUI).
 	void log_plain_ui() const;
@@ -290,6 +302,8 @@ private:
 	int mode_requested = -1;
 	bool root_canvas_set = false;
 	Transform2D root_canvas_saved; // the root's own global canvas transform
+	RID root_render_target; // the main viewport's, looked up once
+	RID window_layers_target;
 	int queued_eye_tracking_mode = -1;
 
 	// Render target. Recreated when the window size or the mode changes.

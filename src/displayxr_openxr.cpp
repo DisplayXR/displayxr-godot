@@ -264,13 +264,17 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 	window_layers.begin_frame();
 }
 
-void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_viewport) {
+void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
 		return;
 	}
-	if (const DisplayXRInterface *xr = DisplayXRInterface::get_singleton()) {
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	if (xr && !xr->is_window_layers_target(p_render_target)) {
+		return;
+	}
+	if (xr) {
 		xr->collect_window_layers(layer_sources);
 	} else {
 		layer_sources.clear();

@@ -345,6 +345,7 @@ void DisplayXRInterface::_uninitialize() {
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
 	update_root_3d(false);
+	update_window_layers_target(false);
 	features.detach(initialized);
 	if (openxr_module) {
 		// Godot's session goes on without DisplayXR: the wrapper stops
@@ -894,6 +895,19 @@ void DisplayXRInterface::update_root_3d(bool p_active) {
 	root_3d_game_seen = game;
 }
 
+void DisplayXRInterface::update_window_layers_target(bool p_active) {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!p_active || !root || !root->is_using_xr()) {
+		window_layers_target = RID();
+		return;
+	}
+	if (!root_render_target.is_valid()) {
+		root_render_target = RenderingServer::get_singleton()->viewport_get_render_target(root->get_viewport_rid());
+	}
+	window_layers_target = root_render_target;
+}
+
 void DisplayXRInterface::log_plain_ui() const {
 	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
 	Window *root = tree ? tree->get_root() : nullptr;
@@ -978,6 +992,7 @@ void DisplayXRInterface::_process() {
 	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
 	update_root_3d(true);
+	update_window_layers_target(true);
 	// Once per session, at the first stereo frame (the own session draws 2D
 	// in its 2D mode; Godot's OpenXR module always renders both views).
 	if (!plain_ui_checked && (openxr_module || (view_count > 1 && swapchain.is_valid()))) {
@@ -1031,6 +1046,9 @@ void DisplayXRInterface::_post_draw_viewport(const RID &p_render_target, const R
 		return;
 	}
 	rendered = true;
+	if (!is_window_layers_target(p_render_target)) {
+		return;
+	}
 	// The window UI viewports were drawn before this one (Godot draws child
 	// viewports first); copy them into their layers in this frame's commands.
 	collect_window_layers(layer_sources);

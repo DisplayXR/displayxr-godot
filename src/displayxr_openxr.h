@@ -62,7 +62,7 @@ public:
 	void _on_session_destroyed() override;
 	void _on_process() override;
 	void _on_pre_render() override;
-	void _on_post_draw_viewport(const RID &p_viewport) override;
+	void _on_post_draw_viewport(const RID &p_render_target) override;
 	int32_t _get_composition_layer_count() override;
 	uint64_t _get_composition_layer(int32_t p_index) override;
 	int32_t _get_composition_layer_order(int32_t p_index) override;
