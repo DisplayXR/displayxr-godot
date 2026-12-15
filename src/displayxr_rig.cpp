@@ -127,11 +127,14 @@ void DisplayXRRig::_notification(int p_what) {
 		case NOTIFICATION_TRANSFORM_CHANGED: {
 			// Camera3D has just set the rendering server's transform to the node.
 			plain_eye_applied = false;
+			view_origin_applied = false;
 			apply_plain_eye();
+			apply_view_origin();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			release_picking();
 			plain_eye_applied = false;
+			view_origin_applied = false;
 		} break;
 	}
 }
@@ -217,6 +220,10 @@ void DisplayXRRig::attach(const DisplayXRInterface *p_xr) {
 
 void DisplayXRRig::detach() {
 	xr_active = false;
+	if (view_origin_applied && is_inside_tree()) {
+		RenderingServer::get_singleton()->camera_set_transform(get_camera_rid(), get_camera_transform());
+	}
+	view_origin_applied = false;
 	// A rig in a SubViewport: the interface only resets the main viewport.
 	if (enabled_viewport_xr) {
 		enabled_viewport_xr = false;
@@ -262,6 +269,9 @@ void DisplayXRRig::process_rig() {
 	// rig switches to it.
 	if (is_current()) {
 		push_rig(xr);
+		// XRCamera3D has just handed Godot this frame's offsets (its internal
+		// process runs before this one).
+		apply_view_origin();
 	}
 }
 
@@ -300,6 +310,19 @@ void DisplayXRRig::apply_plain_eye() {
 		RenderingServer::get_singleton()->camera_set_transform(get_camera_rid(), get_camera_transform() * plain_eye);
 	}
 	plain_eye_applied = !at_node;
+}
+
+void DisplayXRRig::apply_view_origin() {
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	if (!xr_active || !xr || !is_inside_tree() || !is_current()) {
+		return;
+	}
+	const Transform3D &origin = xr->get_frame_views().render_origin();
+	if (origin == Transform3D() && !view_origin_applied) {
+		return; // the rendering server's camera is already at the node
+	}
+	RenderingServer::get_singleton()->camera_set_transform(get_camera_rid(), get_camera_transform() * origin);
+	view_origin_applied = origin != Transform3D();
 }
 
 // ---------------------------------------------------------------------------

@@ -29,8 +29,20 @@ public:
 	// Godot's per-view camera offsets and projections for p_count views. Until
 	// views are located: identity offsets and a plain 60 degree perspective.
 	// Godot asks every frame; the arrays are reused (filled in place).
+	//
+	// The offsets are relative to render_origin(), not to the rig node: the
+	// rig places the rendering server's camera there (DisplayXRRig). Godot
+	// culls two views with one frustum (Projection::create_combined_projection)
+	// built for a headset: its apex is put on the camera's y = 0 plane, and
+	// its left and right extents are measured from the camera rather than
+	// from the apex. Views through a window, from eyes away from the rig node,
+	// then cull what both eyes see; with the camera at the apex they do not.
 	godot::TypedArray<godot::Transform3D> offsets(uint32_t p_count) const;
 	godot::TypedArray<godot::Projection> projections(uint32_t p_count, double p_aspect, double p_near, double p_far) const;
+	// Relative to the rig node: where view 0's left plane meets view 1's
+	// right plane, at the eyes' height. Identity for one view. The one the
+	// last offsets() call used, so the camera matches the offsets Godot got.
+	const godot::Transform3D &render_origin() const { return render_origin_cache; }
 
 	// The eyes the views are rendered from, relative to the rig node (world
 	// units). Empty until views are located.
@@ -45,6 +57,7 @@ private:
 	int64_t located = 0;
 	mutable godot::TypedArray<godot::Transform3D> offsets_cache;
 	mutable godot::TypedArray<godot::Projection> projections_cache;
+	mutable godot::Transform3D render_origin_cache;
 };
 
 } // namespace dxr

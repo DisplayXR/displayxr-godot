@@ -34,6 +34,28 @@ Vector3 to_vector3(const XrVector3f &p_v) {
 	return Vector3(p_v.x, p_v.y, p_v.z);
 }
 
+// The vertical plane through an eye and one side of its view (p_tan: the
+// side's tangent, view space), in the rig frame.
+Plane side_plane(const Transform3D &p_eye, float p_tan) {
+	const Vector3 up = p_eye.basis.get_column(1);
+	const Vector3 along = p_eye.basis.xform(Vector3(p_tan, 0.0f, -1.0f));
+	return Plane(up.cross(along).normalized(), p_eye.origin);
+}
+
+// See FrameViews::render_origin(). Godot then finds the combined apex at the
+// camera's x = 0 and y = 0, which is what its construction assumes.
+Transform3D culling_origin(const LocatedFrame &p_frame) {
+	const Transform3D a = to_transform(p_frame.views[0].pose);
+	const Transform3D b = to_transform(p_frame.views[1].pose);
+	const Vector3 middle = (a.origin + b.origin) * 0.5f;
+	const Plane horizon(Vector3(0.0f, 1.0f, 0.0f), middle.y);
+	Vector3 apex;
+	if (!horizon.intersect_3(side_plane(a, std::tan(p_frame.views[0].fov.angleLeft)), side_plane(b, std::tan(p_frame.views[1].fov.angleRight)), &apex)) {
+		return Transform3D(Basis(), middle);
+	}
+	return Transform3D(Basis(), Vector3(apex.x, middle.y, middle.z));
+}
+
 void log_views(const LocatedFrame &p_frame) {
 	for (int i = 0; i < 2; i++) {
 		const XrPosef &p = p_frame.views[i].pose;
@@ -72,8 +94,10 @@ TypedArray<Transform3D> FrameViews::offsets(uint32_t p_count) const {
 	if (offsets_cache.size() != (int64_t)p_count) {
 		offsets_cache.resize(p_count);
 	}
+	render_origin_cache = valid && p_count == 2 ? culling_origin(frame) : Transform3D();
+	const Vector3 shift = -render_origin_cache.origin;
 	for (uint32_t i = 0; i < p_count; i++) {
-		offsets_cache[i] = valid ? to_transform(view(i).pose) : Transform3D();
+		offsets_cache[i] = valid ? to_transform(view(i).pose).translated(shift) : Transform3D();
 	}
 	return offsets_cache;
 }

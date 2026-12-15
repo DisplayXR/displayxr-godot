@@ -122,6 +122,10 @@ private:
 	// camera transform.
 	void update_plain_camera();
 	void apply_plain_eye();
+	// While DisplayXR renders through this rig: the rendering server's camera
+	// at the views' render origin (dxr::FrameViews::render_origin()), the
+	// frame the offsets Godot got are relative to.
+	void apply_view_origin();
 	// Follows the session: binds the node to the tracker DisplayXR's views
 	// come with, or back to a plain camera.
 	void process_rig();
@@ -152,6 +156,8 @@ private:
 	// camera transform carries it.
 	Transform3D plain_eye;
 	bool plain_eye_applied = false;
+	// The rendering server's camera carries a view origin.
+	bool view_origin_applied = false;
 
 	bool stereo_object_picking = true;
 	bool picking_taken = false;
