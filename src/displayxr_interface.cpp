@@ -989,8 +989,10 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	// Rebuilt only when something it reports changed.
 	const uint64_t key = ((uint64_t)s.get_info_generation() << 32) ^ ((uint64_t)(uint32_t)size.x << 16) ^ (uint64_t)(uint32_t)size.y ^
 			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
+	// A copy: a Dictionary is shared, and a script's changes must not reach
+	// the cache.
 	if (key == display_info_key && !display_info_cache.is_empty()) {
-		return display_info_cache;
+		return display_info_cache.duplicate(true);
 	}
 	display_info_key = key;
 
@@ -1037,7 +1039,7 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["view_count"] = (int64_t)active_view_count();
 	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
 	display_info_cache = info;
-	return info;
+	return info.duplicate(true);
 }
 
 DisplayXRInterface::EyeTrackingMode DisplayXRInterface::get_eye_tracking_mode() const {
