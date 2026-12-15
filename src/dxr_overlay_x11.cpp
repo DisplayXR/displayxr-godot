@@ -142,6 +142,10 @@ bool load_xlib() {
 }
 
 void *open_display() {
+	// The runtime uses this connection from its own thread. Xlib makes
+	// connections thread-safe only after XInitThreads(), which Godot calls
+	// in DisplayServerX11's constructor before it opens its own display;
+	// the session (and so this) comes later, from the XR server.
 	if (!x_display) {
 		x_display = x.XOpenDisplay(nullptr);
 		if (!x_display) {
