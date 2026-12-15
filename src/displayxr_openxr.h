@@ -1,0 +1,145 @@
+// Copyright 2026, The DisplayXR Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// DisplayXROpenXRExtension: DisplayXR on top of Godot's own OpenXR module.
+//
+// Godot's OpenXR module owns the instance, the session, the swapchains and
+// the frame loop, for every renderer it supports (Vulkan, D3D12, OpenGL,
+// Metal; desktop and Android). This wrapper adds what DisplayXR needs:
+//
+//   instance        asks for XR_DXR_display_info, XR_DXR_view_rig, the window
+//                   binding extension and (optional) XR_DXR_atlas_capture
+//   xrCreateSession chains the child window the runtime presents into
+//   xrLocateViews   chains the rig (camera or display), so the views Godot
+//                   submits are the rig's
+//   each frame      after xrWaitFrame: follows the window size, sets the
+//                   render region to the window x the mode's view scale,
+//                   locates the views for the rig node
+//   events          rendering mode events, turned into the interface's signals
+//   layers          DisplayXRWindowUI canvases as window-space layers,
+//                   DisplayXRLocal2D canvases as Local2D layers
+//   features        the depth-aware cursor and the display zone
+//                   (DisplayXRFeatures): the zone on both xrLocateViews and
+//                   on the projection layer
+//
+// The rig node (DisplayXRCamera / DisplayXRDisplay) is an XRCamera3D bound
+// to RIG_TRACKER. Godot asks the wrapper for that tracker's views, so the
+// node stays where the scene puts it. See docs/Architecture.md.
+
+#pragma once
+
+#include "displayxr_features.h"
+#include "dxr_overlay_win32.h"
+#include "dxr_session.h"
+#include "dxr_views.h"
+#include "dxr_window_layers.h"
+
+#include <godot_cpp/classes/open_xr_extension_wrapper.hpp>
+#include <godot_cpp/classes/open_xr_interface.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
+
+#include <vector>
+
+namespace godot {
+
+class DisplayXROpenXRExtension : public OpenXRExtensionWrapper {
+	GDCLASS(DisplayXROpenXRExtension, OpenXRExtensionWrapper);
+
+public:
+	// The tracker the rig node binds to on this path.
+	static constexpr const char *RIG_TRACKER = "/displayxr/rig";
+
+	static DisplayXROpenXRExtension *get_singleton() { return singleton; }
+
+	DisplayXROpenXRExtension();
+	~DisplayXROpenXRExtension() override;
+
+	// OpenXRExtensionWrapper.
+	Dictionary _get_requested_extensions(uint64_t p_xr_version) override;
+	void _on_instance_destroyed() override;
+	uint64_t _set_session_create_and_get_next_pointer(void *p_next_pointer) override;
+	void _on_session_created(uint64_t p_session) override;
+	void _on_session_destroyed() override;
+	void _on_process() override;
+	void _on_pre_render() override;
+	void _on_post_draw_viewport(const RID &p_viewport) override;
+	int32_t _get_composition_layer_count() override;
+	uint64_t _get_composition_layer(int32_t p_index) override;
+	int32_t _get_composition_layer_order(int32_t p_index) override;
+	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
+	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
+	void _on_state_stopping() override;
+	bool _on_event_polled(const void *p_event) override;
+	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
+	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
+
+	// For DisplayXRInterface, which stays the script-facing interface.
+	bool is_active() const;
+	// Active, and DisplayXRInterface runs on it: only then does the wrapper
+	// change Godot's frames (rig, zone, cursor, layers, window placement).
+	bool is_in_use() const;
+	// DisplayXRInterface stopped: the runtime draws no cursor from now on.
+	void interface_stopped();
+	// DisplayXRWindowUI layers can be drawn (window binding on, a renderer
+	// the copy supports).
+	bool can_draw_window_layers() const { return is_in_use() && window_layers.has_factory(); }
+	// DisplayXRLocal2D layers too (XR_DXR_local_3d_zone on the instance).
+	bool can_draw_local_2d_layers() const { return can_draw_window_layers() && features.has_local_2d(); }
+	const DisplayXRFeatures &get_features() const { return features; }
+	dxr::Session &get_session() { return session; }
+	const dxr::Session &get_session() const { return session; }
+	const dxr::FrameViews &get_views() const { return frame_views; }
+	void set_rig(const dxr::RigParams &p_rig) { rig = p_rig; }
+	Size2i get_render_size() const { return render_size; }
+	// Events since the last call (the interface turns them into signals).
+	void take_events(std::vector<dxr::SessionEvent> &r_events);
+
+protected:
+	static void _bind_methods() {}
+
+private:
+	// features.begin_frame() once a frame, from whichever hook runs first.
+	void begin_features_frame();
+	uint64_t features_frame = UINT64_MAX;
+
+	static DisplayXROpenXRExtension *singleton;
+
+	void update_render_region();
+	void start_window_layers();
+	void pick_window_layer_format();
+	void stop_window_layers();
+	void fit_swapchain(int32_t p_window_w, int32_t p_window_h);
+
+	// Set by Godot when it enables each extension on the instance.
+	bool ext_display_info = false;
+	bool ext_view_rig = false;
+	bool ext_window_binding = false;
+	bool ext_atlas_capture = false;
+	bool ext_cursor_depth = false;
+	bool ext_local_3d_zone = false;
+	bool ext_display_zones = false;
+	DisplayXRFeatures::Extensions feature_extensions; // with versions, at session creation
+
+	StringName rig_tracker;
+	dxr::Session session;
+	dxr::OverlayWindow overlay;
+	XrWin32WindowBindingCreateInfoDXR window_binding = {};
+
+	Ref<OpenXRInterface> openxr_interface; // found on the first frame
+	dxr::RigParams rig;
+	dxr::RigChain godot_locate_chain; // chained on Godot's xrLocateViews
+	dxr::FrameViews frame_views;
+	DisplayXRFeatures features;
+	Size2i render_size = Size2i(0, 0);
+	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
+
+	std::vector<dxr::SessionEvent> pending_events;
+
+	dxr::WindowLayers window_layers;
+	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame
+	bool layer_provider = false; // registered with Godot's OpenXR module
+	bool layer_format_picked = false;
+	dxr::GraphicsApi layer_api = dxr::GraphicsApi::VULKAN; // once a factory is set
+};
+
+} // namespace godot

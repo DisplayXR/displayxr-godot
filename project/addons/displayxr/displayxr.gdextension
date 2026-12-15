@@ -8,3 +8,14 @@ reloadable = false
 
 windows.debug.x86_64 = "res://addons/displayxr/bin/libdisplayxr.windows.template_debug.x86_64.dll"
 windows.release.x86_64 = "res://addons/displayxr/bin/libdisplayxr.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/displayxr/bin/libdisplayxr.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/displayxr/bin/libdisplayxr.linux.template_release.x86_64.so"
+android.debug.arm64 = "res://addons/displayxr/bin/libdisplayxr.android.template_debug.arm64.so"
+android.release.arm64 = "res://addons/displayxr/bin/libdisplayxr.android.template_release.arm64.so"
+
+[icons]
+
+DisplayXRRig = "res://addons/displayxr/icons/DisplayXRRig.svg"
+DisplayXRCamera = "res://addons/displayxr/icons/DisplayXRCamera.svg"
+DisplayXRDisplay = "res://addons/displayxr/icons/DisplayXRDisplay.svg"
+DisplayXRWindowUI = "res://addons/displayxr/icons/DisplayXRWindowUI.svg"

@@ -8,12 +8,17 @@
 #include <godot_cpp/classes/project_settings.hpp>
 
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #ifdef _WIN32
 #include "dxr_d3d12.h"
 #include <dxgi.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#else
+#include <fstream>
+#include <iterator>
 #endif
 
 namespace dxr {
@@ -57,7 +62,22 @@ std::vector<std::string> process_arguments() {
 #else
 
 std::vector<std::string> process_arguments() {
-	return std::vector<std::string>();
+	std::vector<std::string> args;
+	std::ifstream file("/proc/self/cmdline", std::ios::binary);
+	if (!file) {
+		return args;
+	}
+	const std::string all((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	size_t start = 0;
+	while (start < all.size()) {
+		const size_t end = all.find('\0', start);
+		args.push_back(all.substr(start, end == std::string::npos ? std::string::npos : end - start));
+		if (end == std::string::npos) {
+			break;
+		}
+		start = end + 1;
+	}
+	return args;
 }
 
 #endif
@@ -78,6 +98,11 @@ std::string command_line_value(const char *p_option) {
 	return value;
 }
 
+int xr_mode_argument() {
+	const std::string value = command_line_value("--xr-mode");
+	return value == "on" ? 1 : (value == "off" ? 0 : -1);
+}
+
 bool is_render_thread_separate() {
 	const std::string value = command_line_value("--render-thread");
 	if (!value.empty()) {
@@ -89,6 +114,73 @@ bool is_render_thread_separate() {
 }
 
 #ifdef _WIN32
+
+bool make_process_per_monitor_dpi_aware() {
+	// Loaded by name: these exist from Windows 10 1607 / 1703 on.
+	HMODULE user32 = GetModuleHandleW(L"user32.dll");
+	if (!user32) {
+		return false;
+	}
+	typedef BOOL(WINAPI * SetContextFn)(HANDLE);
+	typedef HANDLE(WINAPI * GetThreadContextFn)();
+	typedef int(WINAPI * GetAwarenessFn)(HANDLE);
+	auto set_context = (SetContextFn)(void *)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+	auto get_thread_context = (GetThreadContextFn)(void *)GetProcAddress(user32, "GetThreadDpiAwarenessContext");
+	auto get_awareness = (GetAwarenessFn)(void *)GetProcAddress(user32, "GetAwarenessFromDpiAwarenessContext");
+	if (!set_context || !get_thread_context || !get_awareness) {
+		log_warn("this Windows version cannot make the game per-monitor DPI aware; on a 3D display with another scale than the main monitor the image will be stretched.");
+		return false;
+	}
+
+	const int AWARENESS_PER_MONITOR = 2; // DPI_AWARENESS_PER_MONITOR_AWARE
+	if (set_context(PER_MONITOR_AWARE_V2)) {
+		log_info("the game is per-monitor DPI aware.");
+		return true;
+	}
+	// Already set (by a manifest or the host): fine if it is per-monitor.
+	if (get_awareness(get_thread_context()) == AWARENESS_PER_MONITOR) {
+		return true;
+	}
+	log_warn("could not make the game per-monitor DPI aware (error ", (int64_t)GetLastError(),
+			"); on a 3D display with another scale than the main monitor the image will be stretched.");
+	return false;
+}
+
+void *find_game_window() {
+	// Godot's windows use the class "Engine". The main window is the first
+	// one Godot made; at session creation it is the only top-level one. In
+	// the editor's Game tab it is owned by the editor's window, in another
+	// process; a window owned by one of ours is a popup.
+	struct Search {
+		DWORD pid;
+		HWND found;
+	} search = { GetCurrentProcessId(), nullptr };
+	EnumWindows(
+			[](HWND p_hwnd, LPARAM p_param) -> BOOL {
+				Search *s = reinterpret_cast<Search *>(p_param);
+				DWORD pid = 0;
+				GetWindowThreadProcessId(p_hwnd, &pid);
+				if (pid != s->pid) {
+					return TRUE;
+				}
+				if (HWND owner = GetParent(p_hwnd)) {
+					DWORD owner_pid = 0;
+					GetWindowThreadProcessId(owner, &owner_pid);
+					if (owner_pid == s->pid) {
+						return TRUE;
+					}
+				}
+				wchar_t name[16] = {};
+				GetClassNameW(p_hwnd, name, 16);
+				if (wcscmp(name, L"Engine") != 0) {
+					return TRUE;
+				}
+				s->found = p_hwnd; // EnumWindows goes top to bottom; keep the last (oldest).
+				return TRUE;
+			},
+			reinterpret_cast<LPARAM>(&search));
+	return search.found;
+}
 
 int screen_at_desktop_point(int32_t p_x, int32_t p_y) {
 	// The runtime's desktop rect is in physical pixels. Godot's own screen
@@ -174,13 +266,43 @@ void steer_runtime_to_adapter(uint64_t p_luid) {
 	log_info("asked the runtime for Godot's GPU (", NAME, "=", value, ").");
 }
 
+std::string pictures_folder() {
+	PWSTR path = nullptr;
+	std::string out;
+	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &path))) {
+		out = to_utf8(path);
+	}
+	CoTaskMemFree(path);
+	return out;
+}
+
 #else
+
+bool make_process_per_monitor_dpi_aware() {
+	return true;
+}
+
+void *find_game_window() {
+	return nullptr;
+}
 
 int screen_at_desktop_point(int32_t, int32_t) {
 	return -1;
 }
 
 void steer_runtime_to_adapter(uint64_t) {}
+
+std::string pictures_folder() {
+#ifdef __ANDROID__
+	return std::string(); // the app's own user:// folder is used
+#endif
+	const char *xdg = std::getenv("XDG_PICTURES_DIR");
+	if (xdg && *xdg) {
+		return xdg;
+	}
+	const char *home = std::getenv("HOME");
+	return home && *home ? std::string(home) + "/Pictures" : std::string();
+}
 
 #endif
 

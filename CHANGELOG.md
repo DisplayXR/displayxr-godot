@@ -9,7 +9,74 @@ First version.
   with `XR_DXR_win32_window_binding`.
 - Godot renders both eye views straight into the runtime's swapchain (no copy).
 - `DisplayXRCamera` (camera rig) and `DisplayXRDisplay` (display rig) nodes,
-  using `XR_DXR_view_rig`.
+  using `XR_DXR_view_rig`. Several rigs per scene; `make_current()` switches.
 - 2D/3D switching from script, display info, mode change and denial signals.
 - Falls back to 2D when DisplayXR cannot start or the session is lost.
 - Sample scene and a 2D/3D switch smoke test.
+- Runs on Godot's own OpenXR module when *XR > OpenXR > Enabled* is on: an
+  OpenXR extension wrapper adds the child window, the view rig, the display
+  info and mode switching to Godot's session. This covers Vulkan, Direct3D 12
+  and OpenGL (Compatibility). Linux and Android builds.
+- Eye tracking from script: eye and viewer positions (rig space and display
+  space), managed or manual mode, and the `eye_tracking_changed` signal.
+- Atlas capture to PNG (`capture_atlas()`, `XR_DXR_atlas_capture`).
+- Stereo shader include (`displayxr_stereo.gdshaderinc`) and a stereo image
+  shader for side-by-side and top-bottom images.
+- Windows exports write the DisplayXR app manifest (`<exe>.displayxr.json`)
+  and its icons, from the *DisplayXR > App Manifest* project settings.
+- Editor gizmos for the convergence plane and the virtual display, and
+  configuration warnings on the rig nodes.
+- Stereo object picking: while a rig node renders DisplayXR's views it takes
+  over the viewport's physics object picking, with the ray through the views
+  the display shows. `project_stereo_ray_origin` / `_normal`,
+  `project_stereo_position`, `unproject_stereo_position`,
+  `is_stereo_position_behind` and `get_eye_transform` on the rig nodes.
+- `DisplayXRWindowUI`: a `CanvasLayer` drawn over the 3D views as a
+  window-space layer, at a set disparity.
+- `DisplayXRAutoConvergence`: a port of the Unity plugin's auto-convergence
+  (Auto, Raycast and Target modes).
+- 2D/3D switches ease the stereo out and in (`mode_switch_seconds`, setting
+  `displayxr/rendering/mode_switch_seconds`), in the Unity plugin's order.
+- Atlas captures go to `<Pictures>/DisplayXR/<project>-<n>` by default and
+  send `atlas_saved` / `atlas_capture_failed`; `projection_only` defaults to
+  on.
+- `DisplayXRInterface.get_singleton()`, `call_when_running()`,
+  `session_started`, and the tracking mode in `eye_tracking_changed`.
+- Own session: on a machine with several GPUs the runtime is pointed at
+  Godot's GPU (`DXR_D3D_FORCE_GPU`, unless set; it overrides the Dashboard's
+  Target GPU); if it still picks another one, 3D does not start. A session
+  that stays stopped falls back to 2D after 3 seconds, until the rig's
+  `start()` is called again; a loss reported by a frame call ends the session like a loss
+  event. Godot's separate render thread mode (also `--render-thread`) is
+  refused. The window is moved again when the display's position arrives
+  late, and found on the right monitor on mixed-DPI desktops.
+- Hands and controllers on the plugin's own session: `XR_EXT_hand_tracking`
+  joints in the rig frame, `khr/simple_controller` and the Logitech MX Ink
+  stylus, published as Godot's `left_hand` / `right_hand` and
+  `/user/hand_tracker/left` / `right` trackers, with haptics. Project settings
+  `displayxr/input/hand_tracking` and `displayxr/input/controllers`.
+- Editor: a **DisplayXR** menu in the 3D editor's toolbar and Scene dock
+  right-click items that add a camera-centric or display-centric rig
+  (`XROrigin3D` with the rig node, one undo step); node icons for the rig
+  nodes and `DisplayXRWindowUI`; **Project > Tools > DisplayXR Project Check**,
+  rules ported from the Unity plugin's project validation with one-click,
+  undoable setting fixes (an export logs the failing errors).
+- *DisplayXR > App Manifest > Register On Export* (off by default): a Windows
+  export also writes `%LOCALAPPDATA%\DisplayXR\apps\<Name>.displayxr.json`
+  with `exe_path` and its icons, as the Unity plugin's *Register with
+  DisplayXR*. A file there that points at another existing executable is
+  left alone.
+- Depth-aware cursor (`XR_DXR_cursor_depth`): the runtime draws the mouse
+  cursor in stereo just in front of the content under it (Auto, Measured or
+  Physics source, or a hit point from script), and the OS cursor is hidden
+  while it does. Project settings `displayxr/cursor_depth/*`.
+- Display zone (`XR_DXR_display_zones`): `set_display_zone()` puts the 3D
+  views in one rect of the window (window pixels), with an optional soft edge
+  (`XR_DXR_display_zones` spec 3). On Godot's OpenXR module the zone is
+  chained on the projection layer Godot submits.
+- `DisplayXRLocal2D`: a `CanvasLayer` shown flat in a rect of the window
+  (fractions of the window) as an `XR_DXR_local_3d_zone` Local2D layer (spec 4
+  or later); with an older runtime it is drawn as a window-space layer.
+- While XR renders the window, the root's canvas transform maps the mouse to
+  the main viewport's 2D units (the render target's), so `DisplayXRWindowUI`
+  Controls take clicks in 3D and the rig's screen points match the mouse.

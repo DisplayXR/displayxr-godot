@@ -3,7 +3,9 @@
 
 #include "dxr_session.h"
 
+#include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstring>
 
 #ifdef _WIN32
@@ -16,6 +18,9 @@ namespace dxr {
 
 namespace {
 
+// While the display size is unknown, ask the runtime again about once a second.
+constexpr int DISPLAY_INFO_POLL_FRAMES = 60;
+
 // XR_DXR_view_rig: the rig descriptors as used here need spec 2;
 // XrCameraRigDXR::metersToVirtual came with spec 3 (an older runtime ignores it).
 constexpr uint32_t VIEW_RIG_MIN_SPEC = 2;
@@ -23,6 +28,23 @@ constexpr uint32_t VIEW_RIG_METERS_TO_VIRTUAL_SPEC = 3;
 // XR_DXR_display_info: XrDisplayDesktopInfoDXR (the full panel rect) came with
 // spec 18. From then on an all-zero rect means "unknown".
 constexpr uint32_t DISPLAY_INFO_DESKTOP_RECT_SPEC = 18;
+// XR_DXR_atlas_capture: spec 3 moved the structure type values; an older
+// runtime would not recognise the ones in the header.
+constexpr uint32_t ATLAS_CAPTURE_MIN_SPEC = 3;
+
+// strncpy that does not cut a UTF-8 character in two.
+void copy_utf8(char *r_dest, size_t p_size, const char *p_src) {
+	size_t n = std::strlen(p_src);
+	if (n >= p_size) {
+		n = p_size - 1;
+		// The limit falls inside a character: end before its first byte.
+		while (n > 0 && (static_cast<unsigned char>(p_src[n]) & 0xC0) == 0x80) {
+			n--;
+		}
+	}
+	std::memcpy(r_dest, p_src, n);
+	r_dest[n] = '\0';
+}
 
 const char *denial_reason_text(int32_t p_reason) {
 	switch (p_reason) {
@@ -44,10 +66,6 @@ const char *denial_reason_text(int32_t p_reason) {
 			return "unknown reason";
 	}
 }
-
-} // namespace
-
-namespace {
 
 const char *state_name(XrSessionState p_state) {
 	switch (p_state) {
@@ -121,7 +139,72 @@ bool Session::resolve_core_functions() {
 	return true;
 }
 
-bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) {
+uint32_t Session::extension_version(PFN_xrGetInstanceProcAddr p_gipa, const char *p_name) {
+	PFN_xrEnumerateInstanceExtensionProperties enumerate_extensions = nullptr;
+	if (!p_gipa || XR_FAILED(p_gipa(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction *)&enumerate_extensions)) ||
+			!enumerate_extensions) {
+		return 0;
+	}
+	uint32_t count = 0;
+	enumerate_extensions(nullptr, 0, &count, nullptr);
+	std::vector<XrExtensionProperties> props(count, { XR_TYPE_EXTENSION_PROPERTIES });
+	enumerate_extensions(nullptr, count, &count, props.data());
+	for (const XrExtensionProperties &p : props) {
+		if (std::strcmp(p.extensionName, p_name) == 0) {
+			return p.extensionVersion;
+		}
+	}
+	return 0;
+}
+
+bool Session::attach_instance(PFN_xrGetInstanceProcAddr p_gipa, XrInstance p_instance, XrSystemId p_system_id, bool p_atlas_capture) {
+	shutdown();
+	if (!p_gipa || p_instance == XR_NULL_HANDLE || p_system_id == XR_NULL_SYSTEM_ID) {
+		return false;
+	}
+	gipa = p_gipa;
+	instance = p_instance;
+	system_id = p_system_id;
+	owns_instance = false;
+
+	// Only what is used on someone else's instance: no frame loop here.
+	xrLocateViews_ = reinterpret_cast<PFN_xrLocateViews>(get_function("xrLocateViews"));
+	xrDestroySpace_ = reinterpret_cast<PFN_xrDestroySpace>(get_function("xrDestroySpace"));
+	if (!xrLocateViews_ || !xrDestroySpace_) {
+		log_error("could not resolve xrLocateViews / xrDestroySpace");
+		shutdown();
+		return false;
+	}
+	view_rig_version = extension_version(gipa, XR_DXR_VIEW_RIG_EXTENSION_NAME);
+	if (view_rig_version < VIEW_RIG_MIN_SPEC) {
+		log_error(XR_DXR_VIEW_RIG_EXTENSION_NAME, " spec ", (int64_t)view_rig_version, " is too old (spec ",
+				(int64_t)VIEW_RIG_MIN_SPEC, " or later needed). Update DisplayXR.");
+		shutdown();
+		return false;
+	}
+	display_info_version = extension_version(gipa, XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
+	atlas_capture_enabled = p_atlas_capture && extension_version(gipa, XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) >= ATLAS_CAPTURE_MIN_SPEC;
+	display_info = DisplayInfo();
+	log_display_info_done = false;
+	refresh_display_info();
+	return true;
+}
+
+bool Session::attach_session(XrSession p_session) {
+	if (instance == XR_NULL_HANDLE || owns_instance || p_session == XR_NULL_HANDLE) {
+		return false;
+	}
+	session = p_session;
+	if (!finish_session_setup()) {
+		destroy_session();
+		return false;
+	}
+	log_info("attached to the OpenXR session");
+	return true;
+}
+
+bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name, const std::vector<const char *> &p_optional) {
+	shutdown();
 	gipa = p_runtime.get_proc_addr_func();
 	if (!gipa) {
 		return false;
@@ -173,11 +256,20 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name) 
 		return false;
 	}
 	display_info_version = version_of(XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
+	// Optional.
+	atlas_capture_enabled = version_of(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) >= ATLAS_CAPTURE_MIN_SPEC;
+	if (atlas_capture_enabled) {
+		enabled.push_back(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME);
+	}
+	for (const char *name : p_optional) {
+		if (version_of(name) != 0) {
+			enabled.push_back(name);
+		}
+	}
 
 	XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
 	CharString app = p_app_name.utf8();
-	std::strncpy(info.applicationInfo.applicationName, app.length() > 0 ? app.get_data() : "Godot app",
-			XR_MAX_APPLICATION_NAME_SIZE - 1);
+	copy_utf8(info.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, app.length() > 0 ? app.get_data() : "Godot app");
 	info.applicationInfo.applicationVersion = 1;
 	std::strncpy(info.applicationInfo.engineName, "Godot Engine", XR_MAX_ENGINE_NAME_SIZE - 1);
 	info.applicationInfo.engineVersion = (4u << 16) | 8u;
@@ -227,6 +319,12 @@ bool Session::refresh_display_info() {
 	pos.type = XR_TYPE_DISPLAY_DESKTOP_POSITION_DXR;
 	XrDisplayDesktopInfoDXR desk = {};
 	desk.type = XR_TYPE_DISPLAY_DESKTOP_INFO_DXR;
+	XrEyeTrackingModeCapabilitiesDXR eye_modes = {};
+	eye_modes.type = XR_TYPE_EYE_TRACKING_MODE_CAPABILITIES_DXR;
+	XrDisplayRenderingWorstCaseDXR worst = {};
+	worst.type = XR_TYPE_DISPLAY_RENDERING_WORST_CASE_DXR;
+	eye_modes.next = &worst;
+	desk.next = &eye_modes;
 	pos.next = &desk;
 	info.next = &pos;
 	props.next = &info;
@@ -248,6 +346,10 @@ bool Session::refresh_display_info() {
 	}
 	d.recommended_scale_x = info.recommendedViewScaleX > 0.0f ? info.recommendedViewScaleX : 0.5f;
 	d.recommended_scale_y = info.recommendedViewScaleY > 0.0f ? info.recommendedViewScaleY : 0.5f;
+	d.eye_tracking_modes = eye_modes.supportedModes;
+	d.manual_eye_tracking_by_default = eye_modes.supportedModes != 0 && eye_modes.defaultMode == XR_EYE_TRACKING_MODE_MANUAL_DXR;
+	d.max_view_width = worst.maxViewWidthPixels;
+	d.max_view_height = worst.maxViewHeightPixels;
 
 	// The full rect (v18) says where the panel is; all zero means unknown, and
 	// then the window is not moved. The origin-only struct (v16) reports (0, 0)
@@ -259,6 +361,7 @@ bool Session::refresh_display_info() {
 		d.desktop_top = desk.desktopRect.offset.y;
 		d.desktop_width = desk.desktopRect.extent.width;
 		d.desktop_height = desk.desktopRect.extent.height;
+		d.panel_confirmed = desk.isPanelConfirmed == XR_TRUE;
 	} else if (d.valid && display_info_version < DISPLAY_INFO_DESKTOP_RECT_SPEC) {
 		d.has_desktop_origin = true;
 		d.desktop_left = pos.left;
@@ -272,10 +375,19 @@ bool Session::refresh_display_info() {
 			d.nominal_viewer.x != o.nominal_viewer.x || d.nominal_viewer.y != o.nominal_viewer.y ||
 			d.nominal_viewer.z != o.nominal_viewer.z || d.has_desktop_origin != o.has_desktop_origin ||
 			d.desktop_left != o.desktop_left || d.desktop_top != o.desktop_top ||
-			d.desktop_width != o.desktop_width || d.desktop_height != o.desktop_height;
+			d.desktop_width != o.desktop_width || d.desktop_height != o.desktop_height ||
+			d.panel_confirmed != o.panel_confirmed || d.max_view_width != o.max_view_width ||
+			d.max_view_height != o.max_view_height || d.eye_tracking_modes != o.eye_tracking_modes;
+	const bool scale_changed = d.recommended_scale_x != o.recommended_scale_x || d.recommended_scale_y != o.recommended_scale_y;
 	display_info = d;
+	if (changed || scale_changed) {
+		info_generation++;
+	}
 	if (!changed && log_display_info_done) {
 		return false;
+	}
+	if (!log_display_info_done) {
+		eye_tracking_manual = d.manual_eye_tracking_by_default;
 	}
 	log_display_info_done = true;
 
@@ -284,9 +396,18 @@ bool Session::refresh_display_info() {
 	} else {
 		log_info("display ", d.width_m, " x ", d.height_m, " m, ", (int64_t)d.pixel_width, " x ", (int64_t)d.pixel_height,
 				" px, nominal viewer z ", d.nominal_viewer.z, " m",
-				d.has_desktop_origin ? String(", at desktop (") + String::num_int64(d.desktop_left) + ", " + String::num_int64(d.desktop_top) + ")" : String());
+				d.has_desktop_origin ? String(", at desktop (") + String::num_int64(d.desktop_left) + ", " + String::num_int64(d.desktop_top) + ")" : String(),
+				d.panel_confirmed ? "" : " (no 3D panel found there)");
 	}
 	return changed;
+}
+
+bool Session::poll_display_info() {
+	if (display_info.valid || instance == XR_NULL_HANDLE || ++display_info_poll_frames < DISPLAY_INFO_POLL_FRAMES) {
+		return false;
+	}
+	display_info_poll_frames = 0;
+	return refresh_display_info();
 }
 
 #ifdef _WIN32
@@ -342,36 +463,51 @@ bool Session::create_session_d3d12(ID3D12Device *p_device, ID3D12CommandQueue *p
 		session = XR_NULL_HANDLE;
 		return false;
 	}
+	if (!finish_session_setup()) {
+		destroy_session();
+		return false;
+	}
+	log_info("session created");
+	return true;
+}
+#endif
 
+bool Session::finish_session_setup() {
+	PFN_xrCreateReferenceSpace create_space = reinterpret_cast<PFN_xrCreateReferenceSpace>(get_function("xrCreateReferenceSpace"));
+	if (!create_space) {
+		return false;
+	}
+	// The views are located in LOCAL with the rig pose at its origin, so
+	// they come back relative to the rig.
 	XrReferenceSpaceCreateInfo space_info = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
 	space_info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
 	space_info.poseInReferenceSpace.orientation.w = 1.0f;
-	result = create_space(session, &space_info, &space);
+	XrResult result = create_space(session, &space_info, &space);
 	if (XR_FAILED(result)) {
 		log_error("xrCreateReferenceSpace failed: ", xr_str(result));
-		destroy_session();
+		space = XR_NULL_HANDLE;
 		return false;
 	}
 
 	xrRequestDisplayModeDXR_ = reinterpret_cast<PFN_xrRequestDisplayModeDXR>(get_function("xrRequestDisplayModeDXR"));
 	xrRequestDisplayRenderingModeDXR_ = reinterpret_cast<PFN_xrRequestDisplayRenderingModeDXR>(get_function("xrRequestDisplayRenderingModeDXR"));
 	xrEnumerateDisplayRenderingModesDXR_ = reinterpret_cast<PFN_xrEnumerateDisplayRenderingModesDXR>(get_function("xrEnumerateDisplayRenderingModesDXR"));
+	xrRequestEyeTrackingModeDXR_ = reinterpret_cast<PFN_xrRequestEyeTrackingModeDXR>(get_function("xrRequestEyeTrackingModeDXR"));
+	xrCaptureAtlasDXR_ = atlas_capture_enabled ? reinterpret_cast<PFN_xrCaptureAtlasDXR>(get_function("xrCaptureAtlasDXR")) : nullptr;
 
 	lost = false;
 	loss_unreported = false;
 	state = XR_SESSION_STATE_UNKNOWN;
 	refresh_modes();
 	log_modes();
-	log_info("session created");
 	return true;
 }
-#endif
 
 void Session::destroy_session() {
 	if (session == XR_NULL_HANDLE) {
 		return;
 	}
-	if (running && xrRequestExitSession_ && xrPollEvent_ && xrEndSession_) {
+	if (owns_instance && running && xrRequestExitSession_ && xrPollEvent_ && xrEndSession_) {
 		// xrEndSession is only valid in STOPPING: ask for it, drain once.
 		if (XR_SUCCEEDED(xrRequestExitSession_(session))) {
 			XrEventDataBuffer event = { XR_TYPE_EVENT_DATA_BUFFER };
@@ -393,25 +529,34 @@ void Session::destroy_session() {
 		xrDestroySpace_(space);
 	}
 	space = XR_NULL_HANDLE;
-	if (xrDestroySession_) {
+	if (owns_instance && xrDestroySession_) {
 		xrDestroySession_(session);
 	}
 	session = XR_NULL_HANDLE;
 	state = XR_SESSION_STATE_UNKNOWN;
 	modes.clear();
 	pending_mode_request = -1;
+	xrRequestDisplayModeDXR_ = nullptr;
+	xrRequestDisplayRenderingModeDXR_ = nullptr;
+	xrEnumerateDisplayRenderingModesDXR_ = nullptr;
+	xrRequestEyeTrackingModeDXR_ = nullptr;
+	xrCaptureAtlasDXR_ = nullptr;
 }
 
 void Session::shutdown() {
 	destroy_session();
-	if (instance != XR_NULL_HANDLE && xrDestroyInstance_) {
+	if (owns_instance && instance != XR_NULL_HANDLE && xrDestroyInstance_) {
 		xrDestroyInstance_(instance);
 	}
 	instance = XR_NULL_HANDLE;
 	system_id = XR_NULL_SYSTEM_ID;
 	gipa = nullptr;
+	owns_instance = true;
+	atlas_capture_enabled = false;
 	lost = false;
 	loss_unreported = false;
+	exit_requested = false;
+	display_info_poll_frames = 0;
 }
 
 void Session::mark_lost(const char *p_why, std::vector<SessionEvent> *r_events) {
@@ -431,6 +576,29 @@ void Session::mark_lost(const char *p_why, std::vector<SessionEvent> *r_events) 
 void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_events) {
 	state = p_state;
 	log_info("session state ", state_name(p_state));
+	if (!owns_instance) {
+		// Godot's OpenXR module begins and ends the session; only follow it.
+		switch (p_state) {
+			case XR_SESSION_STATE_READY:
+				running = true;
+				refresh_modes();
+				r_events.push_back({ SessionEvent::SESSION_STARTED });
+				break;
+			case XR_SESSION_STATE_STOPPING:
+				running = false;
+				r_events.push_back({ SessionEvent::SESSION_STOPPED });
+				break;
+			case XR_SESSION_STATE_EXITING:
+				running = false;
+				break;
+			case XR_SESSION_STATE_LOSS_PENDING:
+				mark_lost("LOSS_PENDING", &r_events);
+				break;
+			default:
+				break;
+		}
+		return;
+	}
 	switch (p_state) {
 		case XR_SESSION_STATE_READY: {
 			XrSessionBeginInfo begin = { XR_TYPE_SESSION_BEGIN_INFO };
@@ -481,56 +649,82 @@ void Session::poll_events(std::vector<SessionEvent> &r_events) {
 	XrResult result;
 	// == XR_SUCCESS: XR_EVENT_UNAVAILABLE is a positive (success) code.
 	while ((result = xrPollEvent_(instance, &event)) == XR_SUCCESS) {
-		switch ((int64_t)event.type) {
-			case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
-				const XrEventDataSessionStateChanged *e = (const XrEventDataSessionStateChanged *)&event;
-				if (e->session == session) {
-					handle_state(e->state, r_events);
-				}
-			} break;
-			case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: {
-				mark_lost("instance loss pending", &r_events);
-			} break;
-			case XR_TYPE_EVENT_DATA_RENDERING_MODE_CHANGED_DXR: {
-				const XrEventDataRenderingModeChangedDXR *e = (const XrEventDataRenderingModeChangedDXR *)&event;
-				refresh_modes((int32_t)e->currentModeIndex);
-				const RenderingMode *m = get_active_mode();
-				const bool is_3d = m && m->hardware_3d && m->view_count >= 2;
-				pending_mode_request = -1;
-				log_info("rendering mode ", (int64_t)e->previousModeIndex, " -> ", (int64_t)e->currentModeIndex,
-						is_3d ? " (3D)" : " (2D)");
-				r_events.push_back({ SessionEvent::MODE_CHANGED, is_3d ? 1 : 0 });
-			} break;
-			case XR_TYPE_EVENT_DATA_HARDWARE_DISPLAY_STATE_CHANGED_DXR: {
-				const XrEventDataHardwareDisplayStateChangedDXR *e = (const XrEventDataHardwareDisplayStateChangedDXR *)&event;
-				r_events.push_back({ SessionEvent::HARDWARE_STATE_CHANGED, e->hardwareDisplay3D ? 1 : 0 });
-			} break;
-			case XR_TYPE_EVENT_DATA_DISPLAY_MODE_REQUEST_DENIED_DXR: {
-				const XrEventDataDisplayModeRequestDeniedDXR *e = (const XrEventDataDisplayModeRequestDeniedDXR *)&event;
-				pending_mode_request = -1;
-				if (e->reason == XR_DISPLAY_MODE_DENIAL_REASON_WINDOW_HIDDEN_DXR) {
-					log_info("display mode request deferred: the window is hidden; the runtime applies it when the window is seen again.");
-				} else {
-					log_warn("display mode request denied: ", denial_reason_text((int32_t)e->reason), " (reason ", (int64_t)e->reason, ")");
-				}
-				r_events.push_back({ SessionEvent::MODE_REQUEST_DENIED, e->requestedHardware3D, (int32_t)e->reason });
-			} break;
-			case XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR: {
-				// The user switched the screen's 3D kind, or the window moved to
-				// a screen with other modes. Same active index, new layout; the
-				// render target follows in the next update.
-				const XrEventDataRenderingModeTableChangedDXR *e = (const XrEventDataRenderingModeTableChangedDXR *)&event;
-				refresh_modes((int32_t)e->activeModeIndex);
-				log_info("the rendering mode table changed:");
-				log_modes();
-			} break;
-			default:
-				break;
-		}
+		handle_event(event, r_events);
 		event = { XR_TYPE_EVENT_DATA_BUFFER };
 	}
 	if (result == XR_ERROR_INSTANCE_LOST) {
 		mark_lost("instance lost", &r_events);
+	}
+}
+
+bool Session::handle_event(const XrEventDataBuffer &p_event, std::vector<SessionEvent> &r_events) {
+	switch ((int64_t)p_event.type) {
+		case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
+			const XrEventDataSessionStateChanged *e = (const XrEventDataSessionStateChanged *)&p_event;
+			if (e->session == session) {
+				handle_state(e->state, r_events);
+			}
+		} break;
+		case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: {
+			mark_lost("instance loss pending", &r_events);
+		} break;
+		case XR_TYPE_EVENT_DATA_RENDERING_MODE_CHANGED_DXR: {
+			const XrEventDataRenderingModeChangedDXR *e = (const XrEventDataRenderingModeChangedDXR *)&p_event;
+			refresh_modes((int32_t)e->currentModeIndex);
+			const RenderingMode *m = get_active_mode();
+			const bool is_3d = m && m->hardware_3d && m->view_count >= 2;
+			pending_mode_request = -1;
+			log_info("rendering mode ", (int64_t)e->previousModeIndex, " -> ", (int64_t)e->currentModeIndex,
+					is_3d ? " (3D)" : " (2D)");
+			r_events.push_back({ SessionEvent::MODE_CHANGED, is_3d ? 1 : 0 });
+		} break;
+		case XR_TYPE_EVENT_DATA_EYE_TRACKING_STATE_CHANGED_DXR: {
+			const XrEventDataEyeTrackingStateChangedDXR *e = (const XrEventDataEyeTrackingStateChangedDXR *)&p_event;
+			eye_tracking_manual = e->activeMode == XR_EYE_TRACKING_MODE_MANUAL_DXR;
+			r_events.push_back({ SessionEvent::EYE_TRACKING_CHANGED, e->isTracking ? 1 : 0 });
+		} break;
+		case XR_TYPE_EVENT_DATA_HARDWARE_DISPLAY_STATE_CHANGED_DXR: {
+			const XrEventDataHardwareDisplayStateChangedDXR *e = (const XrEventDataHardwareDisplayStateChangedDXR *)&p_event;
+			r_events.push_back({ SessionEvent::HARDWARE_STATE_CHANGED, e->hardwareDisplay3D ? 1 : 0 });
+		} break;
+		case XR_TYPE_EVENT_DATA_DISPLAY_MODE_REQUEST_DENIED_DXR: {
+			// A request is two calls (rendering mode, hardware state), so it can
+			// be denied twice: the first denial answers it.
+			const XrEventDataDisplayModeRequestDeniedDXR *e = (const XrEventDataDisplayModeRequestDeniedDXR *)&p_event;
+			if (pending_mode_request < 0) {
+				break;
+			}
+			const int32_t requested_3d = pending_mode_request;
+			pending_mode_request = -1;
+			if (e->reason == XR_DISPLAY_MODE_DENIAL_REASON_WINDOW_HIDDEN_DXR) {
+				log_info("display mode request deferred: the window is hidden; the runtime applies it when the window is seen again.");
+			} else {
+				log_warn("display mode request denied: ", denial_reason_text((int32_t)e->reason), " (reason ", (int64_t)e->reason, ")");
+			}
+			r_events.push_back({ SessionEvent::MODE_REQUEST_DENIED, requested_3d, (int32_t)e->reason });
+		} break;
+		case XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR: {
+			// The user switched the screen's 3D kind, or the window moved to
+			// a screen with other modes. Same active index, new layout; the
+			// render target follows in the next update.
+			const XrEventDataRenderingModeTableChangedDXR *e = (const XrEventDataRenderingModeTableChangedDXR *)&p_event;
+			refresh_modes((int32_t)e->activeModeIndex);
+			log_info("the rendering mode table changed:");
+			log_modes();
+		} break;
+		default:
+			break;
+	}
+	// The DisplayXR events are this class's; the core ones are shared.
+	switch ((int64_t)p_event.type) {
+		case XR_TYPE_EVENT_DATA_RENDERING_MODE_CHANGED_DXR:
+		case XR_TYPE_EVENT_DATA_HARDWARE_DISPLAY_STATE_CHANGED_DXR:
+		case XR_TYPE_EVENT_DATA_DISPLAY_MODE_REQUEST_DENIED_DXR:
+		case XR_TYPE_EVENT_DATA_RENDERING_MODE_TABLE_CHANGED_DXR:
+		case XR_TYPE_EVENT_DATA_EYE_TRACKING_STATE_CHANGED_DXR:
+			return true;
+		default:
+			return false;
 	}
 }
 
@@ -604,29 +798,18 @@ bool Session::end_frame(const XrCompositionLayerBaseHeader *const *p_layers, uin
 	return true;
 }
 
-bool Session::locate_views(const RigParams &p_rig, LocatedView r_views[2], bool &r_tracking) {
-	r_tracking = false;
-	if (!running || lost || frame_state.predictedDisplayTime == 0) {
-		return false;
-	}
-
-	XrViewLocateInfo locate = { XR_TYPE_VIEW_LOCATE_INFO };
-	locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-	locate.displayTime = frame_state.predictedDisplayTime;
-	locate.space = space;
-
+const void *Session::build_rig_chain(const RigParams &p_rig, RigChain &r_chain, const void *p_next) const {
 	// The rig pose is IDENTITY on purpose (as in the Unreal plugin): Godot
 	// places the camera itself, so the views come back relative to the
 	// camera (camera rig) or to the display plane (display rig), with an
 	// unrotated off-axis fov.
-	XrPosef identity = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f } };
-
-	XrCameraRigDXR camera_rig = {};
-	camera_rig.type = XR_TYPE_CAMERA_RIG_DXR;
-	XrDisplayRigDXR display_rig = {};
-	display_rig.type = XR_TYPE_DISPLAY_RIG_DXR;
+	const XrPosef identity = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f } };
 
 	if (p_rig.camera_centric) {
+		XrCameraRigDXR &camera_rig = r_chain.camera;
+		camera_rig = {};
+		camera_rig.type = XR_TYPE_CAMERA_RIG_DXR;
+		camera_rig.next = p_next;
 		camera_rig.pose = identity;
 		camera_rig.ipdFactor = p_rig.ipd_factor;
 		camera_rig.parallaxFactor = p_rig.parallax_factor;
@@ -648,26 +831,54 @@ bool Session::locate_views(const RigParams &p_rig, LocatedView r_views[2], bool 
 			m2v = 1.0f / (p_rig.convergence_diopters * nominal_z);
 		}
 		camera_rig.metersToVirtual = m2v;
-		locate.next = &camera_rig;
-	} else {
-		display_rig.pose = identity;
-		display_rig.virtualDisplayHeight = p_rig.virtual_display_height > 0.0f
-				? p_rig.virtual_display_height
-				: (display_info.height_m > 0.0f ? display_info.height_m : DEFAULT_DISPLAY_HEIGHT_M);
-		display_rig.ipdFactor = p_rig.ipd_factor;
-		display_rig.parallaxFactor = p_rig.parallax_factor;
-		display_rig.perspectiveFactor = p_rig.perspective_factor;
-		locate.next = &display_rig;
+		return &camera_rig;
 	}
 
+	XrDisplayRigDXR &display_rig = r_chain.display;
+	display_rig = {};
+	display_rig.type = XR_TYPE_DISPLAY_RIG_DXR;
+	display_rig.next = p_next;
+	display_rig.pose = identity;
+	display_rig.virtualDisplayHeight = p_rig.virtual_display_height > 0.0f
+			? p_rig.virtual_display_height
+			: (display_info.height_m > 0.0f ? display_info.height_m : DEFAULT_DISPLAY_HEIGHT_M);
+	display_rig.ipdFactor = p_rig.ipd_factor;
+	display_rig.parallaxFactor = p_rig.parallax_factor;
+	display_rig.perspectiveFactor = p_rig.perspective_factor;
+	return &display_rig;
+}
+
+bool Session::locate_views(const RigParams &p_rig, LocatedFrame &r_frame, XrTime p_display_time, LocateHook *p_hook) {
+	const XrTime display_time = p_display_time != 0 ? p_display_time : frame_state.predictedDisplayTime;
+	if (!running || lost || display_time == 0 || space == XR_NULL_HANDLE) {
+		return false;
+	}
+
+	XrViewLocateInfo locate = { XR_TYPE_VIEW_LOCATE_INFO };
+	locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+	locate.displayTime = display_time;
+	locate.space = space;
+	RigChain chain;
+	locate.next = build_rig_chain(p_rig, chain);
+
+	XrViewEyeTrackingStateDXR eye_state = {};
+	eye_state.type = XR_TYPE_VIEW_EYE_TRACKING_STATE_DXR;
+	eye_state.activeMode = eye_tracking_manual ? XR_EYE_TRACKING_MODE_MANUAL_DXR : XR_EYE_TRACKING_MODE_MANAGED_DXR;
 	XrViewDisplayRawDXR raw = {};
 	raw.type = XR_TYPE_VIEW_DISPLAY_RAW_DXR;
+	raw.next = &eye_state;
 	XrViewState view_state = { XR_TYPE_VIEW_STATE };
 	view_state.next = &raw;
+	if (p_hook) {
+		p_hook->before_locate(locate, view_state);
+	}
 
 	XrView views[2] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
 	uint32_t count = 0;
 	XrResult result = xrLocateViews_(session, &locate, &view_state, 2, &count, views);
+	if (p_hook) {
+		p_hook->after_locate(XR_SUCCEEDED(result) && count > 0);
+	}
 	if (XR_FAILED(result) || count == 0) {
 		static int failures = 0;
 		if (failures++ < 5) {
@@ -675,12 +886,15 @@ bool Session::locate_views(const RigParams &p_rig, LocatedView r_views[2], bool 
 		}
 		return false;
 	}
+	// Fewer views than two (a one-view mode): the rest repeat view 0.
 	for (uint32_t i = 0; i < 2; i++) {
 		const XrView &v = views[i < count ? i : 0];
-		r_views[i].pose = v.pose;
-		r_views[i].fov = v.fov;
+		r_frame.views[i].pose = v.pose;
+		r_frame.views[i].fov = v.fov;
+		r_frame.physical_eyes[i] = raw.rawEyes[i < raw.eyeCountOutput ? i : 0];
 	}
-	r_tracking = raw.isTracking == XR_TRUE;
+	r_frame.tracking = eye_state.isTracking == XR_TRUE;
+	eye_tracking_manual = eye_state.activeMode == XR_EYE_TRACKING_MODE_MANUAL_DXR;
 	return true;
 }
 
@@ -736,6 +950,7 @@ void Session::refresh_modes(int32_t p_prefer_index) {
 			m.active = (int32_t)m.index == p_prefer_index;
 		}
 	}
+	info_generation++;
 }
 
 const RenderingMode *Session::get_active_mode() const {
@@ -747,34 +962,108 @@ const RenderingMode *Session::get_active_mode() const {
 	return nullptr;
 }
 
-bool Session::request_display_mode(bool p_3d) {
+bool Session::has_rendering_mode(bool p_3d) const {
+	return xrRequestDisplayRenderingModeDXR_ && find_mode_for_kind(modes, p_3d) != nullptr;
+}
+
+bool Session::request_rendering_mode(bool p_3d) {
 	if (session == XR_NULL_HANDLE || lost) {
 		return false;
 	}
-	const XrDisplayModeDXR hw = p_3d ? XR_DISPLAY_MODE_3D_DXR : XR_DISPLAY_MODE_2D_DXR;
-
 	const RenderingMode *target = find_mode_for_kind(modes, p_3d);
 	if (!target || !xrRequestDisplayRenderingModeDXR_) {
 		// Runtime without a mode table: the hardware request is the switch.
-		return xrRequestDisplayModeDXR_ && XR_SUCCEEDED(xrRequestDisplayModeDXR_(session, hw));
+		return request_hardware_mode(p_3d);
 	}
-
-	pending_mode_request = p_3d ? 1 : 0;
-	bool sent = false;
-	// 1. The rendering mode of that kind: layout and view count.
-	XrResult result = xrRequestDisplayRenderingModeDXR_(session, target->index);
-	sent |= XR_SUCCEEDED(result);
+	const XrResult result = xrRequestDisplayRenderingModeDXR_(session, target->index);
 	if (XR_FAILED(result)) {
 		log_warn("xrRequestDisplayRenderingModeDXR(", (int64_t)target->index, ") failed: ", xr_str(result));
+		return false;
 	}
-	// 2. The hardware state (the lens), as the Unity and Unreal plugins do.
-	if (xrRequestDisplayModeDXR_) {
-		sent |= XR_SUCCEEDED(xrRequestDisplayModeDXR_(session, hw));
+	pending_mode_request = p_3d ? 1 : 0;
+	return true;
+}
+
+bool Session::request_hardware_mode(bool p_3d) {
+	if (session == XR_NULL_HANDLE || lost || !xrRequestDisplayModeDXR_) {
+		return false;
 	}
-	if (!sent) {
-		pending_mode_request = -1;
+	if (XR_FAILED(xrRequestDisplayModeDXR_(session, p_3d ? XR_DISPLAY_MODE_3D_DXR : XR_DISPLAY_MODE_2D_DXR))) {
+		return false;
+	}
+	pending_mode_request = p_3d ? 1 : 0;
+	return true;
+}
+
+bool Session::request_display_mode(bool p_3d) {
+	// The rendering mode (layout and view count), then the hardware state (the
+	// lens), as the Unity and Unreal plugins do.
+	bool sent = request_rendering_mode(p_3d);
+	if (has_rendering_mode(p_3d)) {
+		sent |= request_hardware_mode(p_3d);
 	}
 	return sent;
+}
+
+ViewLayout Session::layout_for_window(int32_t p_width, int32_t p_height) const {
+	float scale_x = display_info.recommended_scale_x;
+	float scale_y = display_info.recommended_scale_y;
+	ViewLayout layout;
+	if (const RenderingMode *mode = get_active_mode()) {
+		scale_x = mode->scale_x;
+		scale_y = mode->scale_y;
+		layout.views = (mode->tile_columns * mode->tile_rows) > 1 ? 2 : 1;
+	}
+	layout.width = std::max(1, (int32_t)std::lround(p_width * scale_x));
+	layout.height = std::max(1, (int32_t)std::lround(p_height * scale_y));
+	return layout;
+}
+
+void Session::get_max_view_scale(float &r_x, float &r_y) const {
+	r_x = display_info.recommended_scale_x;
+	r_y = display_info.recommended_scale_y;
+	for (const RenderingMode &m : modes) {
+		r_x = std::max(r_x, m.scale_x);
+		r_y = std::max(r_y, m.scale_y);
+	}
+}
+
+bool Session::request_eye_tracking_mode(bool p_manual) {
+	if (session == XR_NULL_HANDLE || lost || !xrRequestEyeTrackingModeDXR_) {
+		return false;
+	}
+	const XrResult result = xrRequestEyeTrackingModeDXR_(session, p_manual ? XR_EYE_TRACKING_MODE_MANUAL_DXR : XR_EYE_TRACKING_MODE_MANAGED_DXR);
+	if (XR_FAILED(result)) {
+		log_warn("xrRequestEyeTrackingModeDXR(", p_manual ? "manual" : "managed", ") failed: ", xr_str(result));
+		return false;
+	}
+	eye_tracking_manual = p_manual;
+	log_info("eye tracking mode: ", p_manual ? "manual" : "managed");
+	return true;
+}
+
+bool Session::capture_atlas(const char *p_path_prefix, bool p_projection_only, AtlasCapture &r_capture) {
+	if (session == XR_NULL_HANDLE || lost || !xrCaptureAtlasDXR_ || !p_path_prefix || std::strlen(p_path_prefix) >= XR_ATLAS_CAPTURE_PATH_MAX_DXR) {
+		return false;
+	}
+	XrAtlasCaptureInfoDXR info = {};
+	info.type = XR_TYPE_ATLAS_CAPTURE_INFO_DXR;
+	info.stage = p_projection_only ? XR_ATLAS_CAPTURE_STAGE_PROJECTION_ONLY_DXR : XR_ATLAS_CAPTURE_STAGE_POST_COMPOSE_DXR;
+	std::strncpy(info.pathPrefix, p_path_prefix, XR_ATLAS_CAPTURE_PATH_MAX_DXR - 1);
+	XrAtlasCaptureResultDXR result = {};
+	result.type = XR_TYPE_ATLAS_CAPTURE_RESULT_DXR;
+	const XrResult xr = xrCaptureAtlasDXR_(session, &info, &result);
+	if (XR_FAILED(xr)) {
+		log_warn("xrCaptureAtlasDXR failed: ", xr_str(xr));
+		return false;
+	}
+	r_capture.atlas_width = result.atlasWidth;
+	r_capture.atlas_height = result.atlasHeight;
+	r_capture.view_width = result.eyeWidth;
+	r_capture.view_height = result.eyeHeight;
+	r_capture.tile_columns = result.tileColumns;
+	r_capture.tile_rows = result.tileRows;
+	return true;
 }
 
 } // namespace dxr

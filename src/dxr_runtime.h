@@ -29,14 +29,18 @@ public:
 	bool is_loaded() const { return get_instance_proc_addr != nullptr; }
 	PFN_xrGetInstanceProcAddr get_proc_addr_func() const { return get_instance_proc_addr; }
 	const godot::String &get_library_path() const { return library_path; }
-	const godot::String &get_manifest_path() const { return manifest_path; }
+
+	// The active OpenXR runtime is DisplayXR and its library is on disk.
+	// Loads nothing and starts nothing.
+	static bool probe();
 
 private:
 	// Only for a DLL that could not be used (no OpenXR entry point).
 	void unload();
 
-	godot::String find_manifest() const;
-	godot::String library_from_manifest(const godot::String &p_manifest) const;
+	static godot::String find_manifest();
+	// The runtime's name and library (absolute) from its manifest.
+	static bool read_manifest(const godot::String &p_manifest, godot::String &r_name, godot::String &r_library, bool p_quiet);
 
 	void *module = nullptr;
 	PFN_xrGetInstanceProcAddr get_instance_proc_addr = nullptr;

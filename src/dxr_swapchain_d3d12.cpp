@@ -5,9 +5,11 @@
 
 #include "dxr_session.h"
 
-#include "dxr_d3d12.h"
-
 using namespace godot;
+
+#ifdef _WIN32
+
+#include "dxr_d3d12.h"
 
 namespace dxr {
 
@@ -166,6 +168,7 @@ void SwapchainD3D12::destroy() {
 	rd = nullptr;
 	width = height = layers = 0;
 	current = 0;
+	waiting = false;
 }
 
 bool SwapchainD3D12::acquire() {
@@ -175,25 +178,30 @@ bool SwapchainD3D12::acquire() {
 	if (acquired) {
 		return true;
 	}
-	XrSwapchainImageAcquireInfo acquire_info = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-	uint32_t index = 0;
-	XrResult result = xrAcquireSwapchainImage_(handle, &acquire_info, &index);
-	if (XR_FAILED(result)) {
-		log_warn("xrAcquireSwapchainImage failed: ", xr_str(result));
-		return false;
+	if (!waiting) {
+		XrSwapchainImageAcquireInfo acquire_info = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+		XrResult result = xrAcquireSwapchainImage_(handle, &acquire_info, &pending_index);
+		if (XR_FAILED(result)) {
+			log_warn("xrAcquireSwapchainImage failed: ", xr_str(result));
+			return false;
+		}
+		waiting = true;
 	}
 	XrSwapchainImageWaitInfo wait_info = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-	wait_info.timeout = 1000000000; // 1 s
-	result = xrWaitSwapchainImage_(handle, &wait_info);
+	wait_info.timeout = 100000000; // 100 ms
+	XrResult result = xrWaitSwapchainImage_(handle, &wait_info);
 	if (result != XR_SUCCESS) {
-		// Timed out or failed: the image is still acquired and must be
-		// released, but nothing may be rendered into it.
-		log_warn("xrWaitSwapchainImage: ", xr_str(result));
-		XrSwapchainImageReleaseInfo release_info = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-		xrReleaseSwapchainImage_(handle, &release_info);
+		// Timed out (or failed): the image stays acquired and is waited on
+		// again next frame. OpenXR allows no release before a successful wait,
+		// and nothing may be rendered into it until then.
+		static int timeouts = 0;
+		if (timeouts++ < 5) {
+			log_warn("xrWaitSwapchainImage: ", xr_str(result));
+		}
 		return false;
 	}
-	current = index < textures.size() ? index : 0;
+	waiting = false;
+	current = pending_index < textures.size() ? pending_index : 0;
 	acquired = true;
 	return true;
 }
@@ -240,3 +248,28 @@ void wait_queue_idle(ID3D12Device *p_device, ID3D12CommandQueue *p_queue) {
 }
 
 } // namespace dxr
+
+#else
+
+// The plugin's own session is Windows / D3D12 only. Elsewhere DisplayXR runs
+// on Godot's OpenXR module (displayxr_openxr.cpp) and this class is unused.
+namespace dxr {
+
+bool SwapchainD3D12::create(Session &, RenderingDevice *, uint32_t, uint32_t, uint32_t) {
+	return false;
+}
+void SwapchainD3D12::destroy() {}
+bool SwapchainD3D12::acquire() {
+	return false;
+}
+bool SwapchainD3D12::release() {
+	return false;
+}
+RID SwapchainD3D12::get_current_texture() const {
+	return RID();
+}
+void wait_queue_idle(ID3D12Device *, ID3D12CommandQueue *) {}
+
+} // namespace dxr
+
+#endif

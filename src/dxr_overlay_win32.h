@@ -16,14 +16,6 @@
 
 namespace dxr {
 
-// Makes the process per-monitor DPI aware (V2). Godot makes itself only
-// system DPI aware, so on a monitor whose scale differs from the primary's,
-// Windows draws the game window at another size and stretches it. A stretched
-// weave no longer lines up with the display's lenses. Must run before Godot
-// creates its window; Godot's own later call then has no effect.
-// Returns true when the process is per-monitor aware afterwards.
-bool make_process_per_monitor_dpi_aware();
-
 class OverlayWindow {
 public:
 	~OverlayWindow() { destroy(); }
@@ -37,7 +29,6 @@ public:
 	void sync_to_parent(int32_t &r_width, int32_t &r_height);
 
 	void *get_hwnd() const { return hwnd; }
-	void *get_parent_hwnd() const { return parent; }
 
 private:
 	void *hwnd = nullptr;

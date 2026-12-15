@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRCamera" inherits="DisplayXRRig" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Camera-centric DisplayXR rig: a game camera whose two eyes follow the viewer's tracked eyes.
+	</brief_description>
+	<description>
+		A [DisplayXRRig] that works as a normal game camera. The two eyes move around the node as the viewer's eyes move in front of the display. Content at [member convergence_distance] in front of the camera appears on the display surface; nearer content comes out in front of it and farther content sits behind it.
+		Add it under an [XROrigin3D]. Without DisplayXR it renders as an ordinary perspective camera with [member vertical_fov]. In the editor's 3D view it shows its convergence plane in cyan.
+		A [DisplayXRAutoConvergence] child sets [member convergence_distance] (and lowers [member DisplayXRRig.ipd_factor]) from the depth of the scene.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="convergence_distance" type="float" setter="set_convergence_distance" getter="get_convergence_distance" default="1.0">
+			Distance in world units from the camera to the plane with no parallax. Objects on this plane appear on the display surface. 0 means infinity. Negative values are set to 0.
+		</member>
+		<member name="scale_depth_with_convergence" type="bool" setter="set_scale_depth_with_convergence" getter="get_scale_depth_with_convergence" default="false">
+			If [code]true[/code], the viewer's eye motion is scaled from metres to world units by [member convergence_distance] divided by the display's nominal viewing distance. Head-motion parallax and disparity then keep their physical viewing angles at any convergence distance.
+			If [code]false[/code], one metre of eye motion is one world unit, so parallax and disparity grow as [member convergence_distance] gets shorter than the nominal viewing distance, and shrink as it gets longer.
+			Needs XR_DXR_view_rig spec 3 or later in the runtime. An older runtime ignores it, and the log warns once.
+		</member>
+		<member name="vertical_fov" type="float" setter="set_vertical_fov" getter="get_vertical_fov" default="60.0">
+			Vertical field of view in degrees, from 1 to 179. It sets the base frustum of the views, and the field of view of the plain camera when DisplayXR is not running.
+		</member>
+	</members>
+</class>

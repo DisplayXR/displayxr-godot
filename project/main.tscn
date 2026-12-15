@@ -68,6 +68,11 @@ current = true
 convergence_distance = 2.0
 vertical_fov = 50.0
 
+[node name="DisplayXRDisplay" type="DisplayXRDisplay" parent="XROrigin3D"]
+position = Vector3(0, 1, 0)
+auto_start = false
+virtual_display_height = 1.85
+
 [node name="Spinner" type="MeshInstance3D" parent="."]
 position = Vector3(0, 1, 0)
 mesh = SubResource("torus")

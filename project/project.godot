@@ -15,14 +15,11 @@ config/description="Sample scene for the DisplayXR Godot plugin."
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
-[physics]
-
-common/enable_object_picking=false
-
 [rendering]
 
 rendering_device/driver.windows="d3d12"
 
 [xr]
 
+openxr/startup_alert=false
 shaders/enabled=true

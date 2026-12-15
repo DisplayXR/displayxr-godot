@@ -18,15 +18,26 @@ env["custom_api_file"] = File("api/extension_api-4-8.json").abspath
 
 env = SConscript("godot-cpp/SConstruct", {"env": env})
 
-if env["platform"] != "windows":
-    print("DisplayXR Godot plugin: only Windows (D3D12) is supported in this version.")
+# Windows has both paths: the plugin's own D3D12 session and Godot's OpenXR
+# module. Linux, Android and macOS use Godot's OpenXR module only.
+if env["platform"] not in ("windows", "linux", "android", "macos"):
+    print("DisplayXR Godot plugin: platform '{}' is not supported.".format(env["platform"]))
     Exit(1)
 
 env.Append(CPPPATH=["src/", "src/thirdparty/"])
-env.Append(CPPDEFINES=["XR_NO_PROTOTYPES", "WIN32_LEAN_AND_MEAN", "NOMINMAX"])
-env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32"])
+env.Append(CPPDEFINES=["XR_NO_PROTOTYPES"])
+if env["platform"] == "windows":
+    env.Append(CPPDEFINES=["WIN32_LEAN_AND_MEAN", "NOMINMAX"])
+    env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32", "ole32"])
 
 sources = Glob("src/*.cpp")
+if env["target"] == "template_release":
+    # The editor runs the debug library; exported release games carry no
+    # editor code (it is registered at the EDITOR level only).
+    sources = [s for s in sources if not os.path.basename(str(s)).startswith("displayxr_editor")]
+else:
+    # The class reference shown in Godot's help (doc_classes/*.xml).
+    sources.append(env.GodotCPPDocData("src/gen/doc_data.gen.cpp", source=Glob("doc_classes/*.xml")))
 
 library = env.SharedLibrary(
     "project/addons/displayxr/bin/libdisplayxr{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),

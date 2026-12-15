@@ -1,0 +1,333 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DisplayXRInterface" inherits="XRInterfaceExtension" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The XR interface for DisplayXR 3D displays, and the script API for display modes, eye tracking, atlas capture, the depth cursor and the display zone.
+	</brief_description>
+	<description>
+		There is one interface per process. Get it with [method get_singleton], also before DisplayXR runs; it cannot be created from script. In a running game it is also registered with the [XRServer] as [code]"DisplayXR"[/code]. A rig node starts it (see [member DisplayXRRig.auto_start] and [method DisplayXRRig.start]), or a script with [method XRInterface.initialize]. It never starts in the editor.
+		DisplayXR runs on one of two paths. With [member ProjectSettings.xr/openxr/enabled] on, it runs on Godot's OpenXR module, on any renderer. With it off, the plugin runs its own session (Windows, Forward+ or Mobile on Direct3D 12). The methods of this class behave the same on both. When DisplayXR cannot start, or its session is lost, the game continues in 2D and the rig nodes render as ordinary cameras.
+		[codeblock]
+		var xr := DisplayXRInterface.get_singleton()
+
+		func _ready():
+			xr.display_mode_changed.connect(func(is_3d): print("3D" if is_3d else "2D"))
+			xr.call_when_running(func(): xr.request_display_mode(false)) # Ask for 2D.
+		[/codeblock]
+		Display mode and eye tracking requests made before the session runs are kept and applied when it starts. The depth cursor and the display zone can be set at any time; they apply on whichever path runs.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="call_when_running">
+			<return type="void" />
+			<param index="0" name="callable" type="Callable" />
+			<description>
+				Calls [param callable] now if the session runs, otherwise once, when [signal session_started] is next emitted. A callable already waiting is not added again.
+			</description>
+		</method>
+		<method name="capture_atlas">
+			<return type="Dictionary" />
+			<param index="0" name="path_prefix" type="String" default="&quot;&quot;" />
+			<param index="1" name="projection_only" type="bool" default="true" />
+			<description>
+				Asks the runtime to save the atlas of its next woven frame (all views, tiled) as a PNG file named [code]&lt;path_prefix&gt;_atlas_&lt;tiles&gt;_&lt;columns&gt;x&lt;rows&gt;.png[/code], where [code]&lt;tiles&gt;[/code] is columns times rows. [param path_prefix] can be an absolute path or a [code]res://[/code] or [code]user://[/code] path. If it is empty, the prefix is [code]&lt;Pictures&gt;/DisplayXR/&lt;project name&gt;-&lt;n&gt;[/code], numbered after the captures already there ([code]user://DisplayXR[/code] where there is no pictures folder). If [param projection_only] is [code]true[/code], the atlas holds the 3D views only; if [code]false[/code], it also holds the layers drawn over them, such as [DisplayXRWindowUI].
+				Returns a [Dictionary] with [code]path[/code] (the file), [code]path_prefix[/code], [code]atlas_size[/code], [code]view_size[/code] and [code]tiles[/code] (columns and rows), the last three as [Vector2i]. The sizes are the ones the runtime gives when asked (on Godot's OpenXR module path, its per-view swapchain); the PNG holds the views as rendered and can be smaller. On success [signal atlas_saved] is emitted at once, before the file is written. Returns an empty [Dictionary] if DisplayXR is not started, or if the runtime cannot capture, which also emits [signal atlas_capture_failed].
+			</description>
+		</method>
+		<method name="clear_cursor_depth_hit_point">
+			<return type="void" />
+			<description>
+				Tells the depth cursor that there is no content under the pointer, for the next frame only, so the cursor stays on the glass. Like [method set_cursor_depth_hit_point], call it every frame while the game supplies the content point. When neither is called, [method get_cursor_depth_source] decides.
+			</description>
+		</method>
+		<method name="clear_display_zone">
+			<return type="void" />
+			<description>
+				Removes the display zone: the 3D views fill the whole window again.
+			</description>
+		</method>
+		<method name="get_cursor_depth_footprint_rays" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns the rays from both eyes through the points of the cursor footprint at the pointer, as origin and direction pairs in world space (directions normalized): up to 20 rays, 40 entries. Test them against the scene to find the point for [method set_cursor_depth_hit_point]. Empty while DisplayXR is not started, while the pointer is not over the 3D views (outside the window or the display zone, or the mouse captured), or when the current camera is not an active DisplayXR rig node.
+			</description>
+		</method>
+		<method name="get_cursor_depth_source" qualifiers="const">
+			<return type="int" enum="DisplayXRInterface.CursorDepthSource" />
+			<description>
+				Returns where the depth under the cursor comes from. See [method set_cursor_depth_source].
+			</description>
+		</method>
+		<method name="get_cursor_depth_state" qualifiers="const">
+			<return type="int" enum="DisplayXRInterface.CursorDepthState" />
+			<description>
+				Returns what the depth cursor did on the last frame.
+			</description>
+		</method>
+		<method name="get_display_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the runtime reports about the display, and what Godot renders now. The keys:
+				- [code]valid[/code] ([bool]): [code]false[/code] until the runtime has identified the display.
+				- [code]size_meters[/code] ([Vector2]) and [code]size_pixels[/code] ([Vector2i]): the physical display.
+				- [code]nominal_viewer[/code] ([Vector3]): the viewing position the display is designed for, in metres from the display centre (+X right, +Y up, +Z toward the viewer).
+				- [code]recommended_view_scale[/code] ([Vector2]): the view size in the 3D mode, as a fraction of the window.
+				- [code]desktop_position[/code] ([Vector2i]): the display's top-left corner on the desktop, in physical pixels. Only when the runtime reports it.
+				- [code]panel_confirmed[/code] ([bool]): [code]false[/code] when the runtime found no 3D panel and reports the main monitor instead. Only with [code]desktop_position[/code].
+				- [code]max_view_size[/code] ([Vector2i]): the largest view size any mode needs. Only when the runtime reports it.
+				- [code]modes[/code] ([Array]): one [Dictionary] per rendering mode, with [code]index[/code], [code]name[/code], [code]view_count[/code], [code]tiles[/code] ([Vector2i]: columns and rows), [code]view_scale[/code] ([Vector2]), [code]is_3d[/code] and [code]active[/code].
+				- [code]eye_tracking_modes[/code] ([PackedStringArray]): [code]"managed"[/code], [code]"manual"[/code], or empty if the display has no eye tracking.
+				- [code]default_eye_tracking_mode[/code] ([String]): the mode the display starts in. Only with eye tracking.
+				- [code]can_capture_atlas[/code] ([bool]): [method capture_atlas] works with this runtime.
+				- [code]render_size[/code] ([Vector2i]) and [code]view_count[/code] ([int]): the size of each view Godot renders now, and how many views.
+				- [code]path[/code] ([String]): [code]"openxr_module"[/code] on Godot's OpenXR module, [code]"d3d12_direct"[/code] on the plugin's own session.
+			</description>
+		</method>
+		<method name="get_display_zone" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				Returns the zone rect set with [method set_display_zone], in the window's client pixels, or an empty [Rect2] when no zone is set. This is the request; [method is_display_zone_active] tells whether the runtime shows it.
+			</description>
+		</method>
+		<method name="get_eye_positions" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns the left and right eye positions the views are rendered from, in the current rig node's local space (world units). Empty until the first views are located.
+			</description>
+		</method>
+		<method name="get_eye_tracking_mode" qualifiers="const">
+			<return type="int" enum="DisplayXRInterface.EyeTrackingMode" />
+			<description>
+				Returns the eye tracking mode in effect. A mode asked for with [method request_eye_tracking_mode] before the session runs is returned until it is applied.
+			</description>
+		</method>
+		<method name="get_physical_eye_positions" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns the left and right tracked eye positions in metres from the display centre (+X right, +Y up, +Z toward the viewer), whatever the rig. Empty until the first views are located.
+			</description>
+		</method>
+		<method name="get_singleton" qualifiers="static">
+			<return type="DisplayXRInterface" />
+			<description>
+				Returns the DisplayXR interface. There is one per process; it exists also while DisplayXR is not running.
+			</description>
+		</method>
+		<method name="get_viewer_position" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns the point between the two eyes in the current rig node's local space (world units). Use [method Node3D.to_global] on the rig node for world space. [code]Vector3(0, 0, 0)[/code] until the first views are located.
+			</description>
+		</method>
+		<method name="is_cursor_depth_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the depth cursor is turned on. See [method set_cursor_depth_enabled].
+			</description>
+		</method>
+		<method name="is_display_3d" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the display's active rendering mode is a 3D mode with two or more views.
+			</description>
+		</method>
+		<method name="is_display_zone_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while DisplayXR runs and the runtime shows the 3D views in the display zone.
+			</description>
+		</method>
+		<method name="is_eye_tracking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the viewer's eyes are tracked, as of the views located this frame.
+			</description>
+		</method>
+		<method name="is_mode_switching" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while an eased 2D/3D switch runs. See [method request_display_mode].
+			</description>
+		</method>
+		<method name="is_runtime_available" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if DisplayXR can run. With Godot's OpenXR module on: if the module's session is a DisplayXR one the plugin took (not one it turned down, for example for a missing extension). Otherwise: if the active OpenXR runtime is DisplayXR and its library is installed. It does not start anything.
+			</description>
+		</method>
+		<method name="is_session_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while DisplayXR is started and its OpenXR session runs, from [signal session_started] to [signal session_stopped].
+			</description>
+		</method>
+		<method name="request_display_mode">
+			<return type="bool" />
+			<param index="0" name="mode_3d" type="bool" />
+			<description>
+				Starts an eased switch of the display to 3D ([param mode_3d] is [code]true[/code]) or 2D. The display's 3D hardware is asked at once. From 3D, the stereo eases to flat over [member mode_switch_seconds] before the rendering mode goes 2D, so 2D starts on a flat picture. To 3D, the rendering mode switches first and the stereo then eases in. The easing scales the [member DisplayXRRig.ipd_factor] and [member DisplayXRRig.parallax_factor] sent to the runtime, so the flat picture is framed from the middle of the display, and 2D stays framed from there. A switch to 3D that the app did not ask for (another app, or the window restored from minimized) eases in the same way. A switch can be turned back while it runs.
+				The answer arrives as [signal display_mode_changed] or [signal display_mode_request_denied]. Asking for the mode already in effect does nothing and emits no signal. Before the session runs, the request is kept and applied when it starts.
+				Returns [code]false[/code] if the hardware request could not be sent, otherwise [code]true[/code].
+			</description>
+		</method>
+		<method name="request_eye_tracking_mode">
+			<return type="bool" />
+			<param index="0" name="mode" type="int" enum="DisplayXRInterface.EyeTrackingMode" />
+			<description>
+				Asks for managed or manual eye tracking. [method get_display_info] lists the modes the display offers. Returns [code]false[/code] if the display does not offer [param mode] or the runtime refuses the call. Before the session runs, the request is kept and applied when it starts, and [code]true[/code] is returned.
+			</description>
+		</method>
+		<method name="set_cursor_depth_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the depth-aware cursor on or off. While it is on and content pops out of the display under the mouse, the runtime draws the cursor in stereo, just in front of that content; elsewhere the OS cursor stays the cursor. While the runtime draws it, the OS cursor is hidden through [member Input.mouse_mode] (project setting [code]displayxr/cursor_depth/hide_os_cursor[/code]) and shown again when it stops. Needs XR_DXR_cursor_depth spec 5 or later in the runtime. The starting value is the project setting [code]displayxr/cursor_depth/enabled[/code] (off by default).
+			</description>
+		</method>
+		<method name="set_cursor_depth_hit_point">
+			<return type="void" />
+			<param index="0" name="world_point" type="Vector3" />
+			<description>
+				Gives the depth cursor the nearest content point under the cursor footprint, in world space, for the next frame only. It takes the place of [method get_cursor_depth_source] for that frame, so call it every frame while the game supplies the point. [method get_cursor_depth_footprint_rays] gives the rays to test. Needs a DisplayXR rig node as the current camera; without one it counts as no content.
+			</description>
+		</method>
+		<method name="set_cursor_depth_source">
+			<return type="void" />
+			<param index="0" name="source" type="int" enum="DisplayXRInterface.CursorDepthSource" />
+			<description>
+				Sets where the depth under the cursor comes from. The starting value is the project setting [code]displayxr/cursor_depth/source[/code] ([constant CURSOR_DEPTH_SOURCE_AUTO] by default).
+			</description>
+		</method>
+		<method name="set_display_zone">
+			<return type="void" />
+			<param index="0" name="rect" type="Rect2" />
+			<param index="1" name="feather" type="float" default="0.0" />
+			<description>
+				Shows the 3D views in [param rect] of the window only. The rest of the window shows only the [DisplayXRLocal2D] and [DisplayXRWindowUI] layers. [param rect] is in the window's client pixels, so it stays put on the screen when the main viewport's 2D units change. It must have a positive size, and it is clipped to the window. [param feather] is the width of a soft edge in window pixels; 0 gives a hard edge.
+				The rig's stereo picking and its [code]project_stereo_*[/code] methods work inside the zone. On the plugin's own session the render size stays the window's, and the runtime scales the views into the zone. There is one zone. It needs XR_DXR_display_zones in the runtime; without it the views fill the window. [method is_display_zone_active] tells whether the runtime shows the zone.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="mode_switch_seconds" type="float" setter="set_mode_switch_seconds" getter="get_mode_switch_seconds">
+			How long, in seconds, the stereo takes to ease out before a switch to 2D and back in after a switch to 3D. See [method request_display_mode]. 0 switches at once; negative values are used as 0. The inspector offers 0 to 2. The starting value is the project setting [code]displayxr/rendering/mode_switch_seconds[/code] (0.18 by default).
+		</member>
+	</members>
+	<signals>
+		<signal name="atlas_capture_failed">
+			<param index="0" name="message" type="String" />
+			<description>
+				Emitted when DisplayXR is started but [method capture_atlas] cannot capture: the session does not run, or the runtime has no atlas capture. [param message] says why.
+			</description>
+		</signal>
+		<signal name="atlas_saved">
+			<param index="0" name="path" type="String" />
+			<description>
+				Emitted when the runtime accepts a [method capture_atlas] request. [param path] is the PNG file. The runtime writes it at its next frame, so the file may not exist yet.
+			</description>
+		</signal>
+		<signal name="cursor_depth_shown_changed">
+			<param index="0" name="shown" type="bool" />
+			<description>
+				Emitted when the runtime starts ([param shown] is [code]true[/code]) or stops drawing the depth cursor.
+			</description>
+		</signal>
+		<signal name="display_mode_changed">
+			<param index="0" name="is_3d" type="bool" />
+			<description>
+				Emitted when the display's rendering mode changes, whether the game asked for it or not. [param is_3d] is [code]true[/code] for a 3D mode with two or more views.
+			</description>
+		</signal>
+		<signal name="display_mode_request_denied">
+			<param index="0" name="requested_3d" type="bool" />
+			<param index="1" name="reason" type="int" enum="DisplayXRInterface.ModeRequestDenial" />
+			<description>
+				Emitted when the runtime refuses a [method request_display_mode] request. [param requested_3d] is the mode asked for, and [param reason] says why. With [constant DENIED_WINDOW_HIDDEN] the request is not lost: the runtime applies it when the window is seen again.
+			</description>
+		</signal>
+		<signal name="eye_tracking_changed">
+			<param index="0" name="is_tracking" type="bool" />
+			<param index="1" name="mode" type="int" enum="DisplayXRInterface.EyeTrackingMode" />
+			<description>
+				Emitted when the viewer's eyes are found ([param is_tracking] is [code]true[/code]) or lost. [param mode] is the eye tracking mode at that time. In [constant EYE_TRACKING_MANUAL] mode, use it to handle tracking loss.
+			</description>
+		</signal>
+		<signal name="hardware_display_state_changed">
+			<param index="0" name="is_3d" type="bool" />
+			<description>
+				Emitted when the display's 3D hardware (the lens) switches on ([param is_3d] is [code]true[/code]) or off.
+			</description>
+		</signal>
+		<signal name="session_lost">
+			<description>
+				Emitted when the session is lost. DisplayXR stops at the end of the frame and the game continues in 2D; the rig nodes render as ordinary cameras.
+			</description>
+		</signal>
+		<signal name="session_started">
+			<description>
+				Emitted when the session starts running, also when the runtime starts it again after a stop, and (at the end of that frame) when DisplayXR starts on Godot's OpenXR module while its session already runs. Requests made before it ran are applied first. To run code once the session runs, whether or not it already does, use [method call_when_running].
+			</description>
+		</signal>
+		<signal name="session_stopped">
+			<description>
+				Emitted when the runtime stops the session. The runtime usually starts it again at once. On the plugin's own session, if it is still stopped after 3 seconds, DisplayXR stops and the game continues in 2D.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="EYE_TRACKING_MANAGED" value="0" enum="EyeTrackingMode">
+			The runtime filters the eye positions and handles tracking loss (a grace period, then a return to the nominal viewer position). The usual default.
+		</constant>
+		<constant name="EYE_TRACKING_MANUAL" value="1" enum="EyeTrackingMode">
+			Unfiltered eye positions. The game handles tracking loss itself, with [signal eye_tracking_changed].
+		</constant>
+		<constant name="DENIED_UNKNOWN" value="0" enum="ModeRequestDenial">
+			The runtime gave no reason, or one this plugin does not know.
+		</constant>
+		<constant name="DENIED_WORKSPACE_OWNS_MODE" value="1" enum="ModeRequestDenial">
+			A workspace controller owns the display's mode.
+		</constant>
+		<constant name="DENIED_NOT_FOCUSED" value="2" enum="ModeRequestDenial">
+			Only the focused app may change the mode, and this one is not focused.
+		</constant>
+		<constant name="DENIED_NO_DISPLAY_PROCESSOR" value="3" enum="ModeRequestDenial">
+			There is no display processor to apply the request to.
+		</constant>
+		<constant name="DENIED_BY_DISPLAY" value="4" enum="ModeRequestDenial">
+			The display hardware refused the state.
+		</constant>
+		<constant name="DENIED_RELAY_OWNS_MODE" value="5" enum="ModeRequestDenial">
+			A relay owns this session's mode. Reserved by the runtime.
+		</constant>
+		<constant name="DENIED_TOO_FEW_VIEWS" value="6" enum="ModeRequestDenial">
+			The session's view configuration has fewer views than the mode needs.
+		</constant>
+		<constant name="DENIED_WINDOW_HIDDEN" value="7" enum="ModeRequestDenial">
+			The window is hidden. The request is not lost: the runtime applies it when the window is seen again.
+		</constant>
+		<constant name="CURSOR_DEPTH_SOURCE_AUTO" value="0" enum="CursorDepthSource">
+			[constant CURSOR_DEPTH_SOURCE_PHYSICS] once its rays have hit a body under the cursor, and from then on for the session: no hit is an answer too, and measuring fails on flat colours. Until then measured by the runtime where it can (XR_DXR_cursor_depth spec 7, and no display zone active); otherwise Physics.
+		</constant>
+		<constant name="CURSOR_DEPTH_SOURCE_MEASURED" value="1" enum="CursorDepthSource">
+			The runtime measures the depth from the two rendered views under the cursor. Needs XR_DXR_cursor_depth spec 7; with an older runtime the state is [constant CURSOR_DEPTH_UNSUPPORTED].
+		</constant>
+		<constant name="CURSOR_DEPTH_SOURCE_PHYSICS" value="2" enum="CursorDepthSource">
+			Rays from both eyes through the cursor footprint, tested against the physics bodies in the current DisplayXR rig node's world, on the layers of the project setting [code]displayxr/cursor_depth/collision_mask[/code]. Areas are not hit.
+		</constant>
+		<constant name="CURSOR_DEPTH_OFF" value="0" enum="CursorDepthState">
+			The depth cursor is turned off.
+		</constant>
+		<constant name="CURSOR_DEPTH_UNSUPPORTED" value="1" enum="CursorDepthState">
+			The depth cursor is on but cannot run: the session does not run, or the runtime lacks XR_DXR_cursor_depth spec 5 (spec 7 for [constant CURSOR_DEPTH_SOURCE_MEASURED]). The OS cursor stays.
+		</constant>
+		<constant name="CURSOR_DEPTH_IDLE" value="2" enum="CursorDepthState">
+			The depth cursor is on, but the pointer is not over the 3D views (outside the window or the display zone, or the mouse captured), or no frame was located.
+		</constant>
+		<constant name="CURSOR_DEPTH_ON_GLASS" value="3" enum="CursorDepthState">
+			The pointer is over the 3D views, but nothing comes out of the display under it. The OS cursor shows.
+		</constant>
+		<constant name="CURSOR_DEPTH_LIFTED" value="4" enum="CursorDepthState">
+			The runtime draws the cursor in stereo, in front of the content under it.
+		</constant>
+	</constants>
+</class>

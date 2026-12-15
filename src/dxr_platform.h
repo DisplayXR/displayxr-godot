@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Process-level helpers that do not go through Godot's servers: the command
-// line, the monitors and the runtime's GPU choice.
+// line, DPI awareness and the game window. They are usable at the CORE level
+// and at OpenXR session creation, before Godot's DisplayServer is reachable
+// from an extension.
 
 #pragma once
 
@@ -13,9 +15,12 @@ namespace dxr {
 
 // The value after p_option on the process command line ("--render-thread
 // separate" -> "separate"), the last one if it is given twice; empty if it
-// is not given. Godot's OS::get_cmdline_args() leaves out the options Godot
-// consumes itself, so they are read from the process here.
+// is not given. Godot applies some options only after the CORE level, so
+// they are read from the process here.
 std::string command_line_value(const char *p_option);
+
+// Godot's --xr-mode argument: 1 = on, 0 = off, -1 = not given (or "default").
+int xr_mode_argument();
 
 // Godot renders on a separate thread (--render-thread separate, or the
 // project setting with its feature overrides). The plugin's frame hooks
@@ -34,5 +39,21 @@ int screen_at_desktop_point(int32_t p_x, int32_t p_y);
 // runtime DLL loads. Does nothing with one hardware adapter, or when
 // DXR_D3D_FORCE_GPU is already set (a launcher's or a developer's choice).
 void steer_runtime_to_adapter(uint64_t p_luid);
+
+// Makes the process per-monitor DPI aware (V2). Godot makes itself only
+// system DPI aware, so on a monitor whose scale differs from the primary's,
+// Windows draws the game window at another size and stretches it. A stretched
+// weave no longer lines up with the display's lenses. Must run before Godot
+// creates its window; Godot's own later call then has no effect.
+// Returns true when the process is per-monitor aware afterwards.
+bool make_process_per_monitor_dpi_aware();
+
+// The game's main window, found without Godot's DisplayServer. Null if not
+// found (and on platforms without a window binding).
+void *find_game_window();
+
+// Where the platform keeps the user's pictures (Windows: the Pictures known
+// folder), empty if unknown.
+std::string pictures_folder();
 
 } // namespace dxr
