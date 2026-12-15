@@ -32,6 +32,20 @@ constexpr uint32_t DISPLAY_INFO_DESKTOP_RECT_SPEC = 18;
 // runtime would not recognise the ones in the header.
 constexpr uint32_t ATLAS_CAPTURE_MIN_SPEC = 3;
 
+// strncpy that does not cut a UTF-8 character in two.
+void copy_utf8(char *r_dest, size_t p_size, const char *p_src) {
+	size_t n = std::strlen(p_src);
+	if (n >= p_size) {
+		n = p_size - 1;
+		// The limit falls inside a character: end before its first byte.
+		while (n > 0 && (static_cast<unsigned char>(p_src[n]) & 0xC0) == 0x80) {
+			n--;
+		}
+	}
+	std::memcpy(r_dest, p_src, n);
+	r_dest[n] = '\0';
+}
+
 const char *denial_reason_text(int32_t p_reason) {
 	switch (p_reason) {
 		case XR_DISPLAY_MODE_DENIAL_REASON_WORKSPACE_OWNS_MODE_DXR:
@@ -255,8 +269,7 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name, 
 
 	XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
 	CharString app = p_app_name.utf8();
-	std::strncpy(info.applicationInfo.applicationName, app.length() > 0 ? app.get_data() : "Godot app",
-			XR_MAX_APPLICATION_NAME_SIZE - 1);
+	copy_utf8(info.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, app.length() > 0 ? app.get_data() : "Godot app");
 	info.applicationInfo.applicationVersion = 1;
 	std::strncpy(info.applicationInfo.engineName, "Godot Engine", XR_MAX_ENGINE_NAME_SIZE - 1);
 	info.applicationInfo.engineVersion = (4u << 16) | 8u;
