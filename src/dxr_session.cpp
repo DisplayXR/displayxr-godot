@@ -28,6 +28,9 @@ constexpr uint32_t VIEW_RIG_METERS_TO_VIRTUAL_SPEC = 3;
 // XR_DXR_display_info: XrDisplayDesktopInfoDXR (the full panel rect) came with
 // spec 18. From then on an all-zero rect means "unknown".
 constexpr uint32_t DISPLAY_INFO_DESKTOP_RECT_SPEC = 18;
+// XR_DXR_atlas_capture: spec 3 moved the structure type values; an older
+// runtime would not recognise the ones in the header.
+constexpr uint32_t ATLAS_CAPTURE_MIN_SPEC = 3;
 
 const char *denial_reason_text(int32_t p_reason) {
 	switch (p_reason) {
@@ -149,7 +152,6 @@ bool Session::attach_instance(PFN_xrGetInstanceProcAddr p_gipa, XrInstance p_ins
 	instance = p_instance;
 	system_id = p_system_id;
 	owns_instance = false;
-	atlas_capture_enabled = p_atlas_capture;
 
 	// Only what is used on someone else's instance: no frame loop here.
 	xrLocateViews_ = reinterpret_cast<PFN_xrLocateViews>(get_function("xrLocateViews"));
@@ -167,6 +169,7 @@ bool Session::attach_instance(PFN_xrGetInstanceProcAddr p_gipa, XrInstance p_ins
 		return false;
 	}
 	display_info_version = extension_version(gipa, XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
+	atlas_capture_enabled = p_atlas_capture && extension_version(gipa, XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) >= ATLAS_CAPTURE_MIN_SPEC;
 	display_info = DisplayInfo();
 	log_display_info_done = false;
 	refresh_display_info();
@@ -240,7 +243,7 @@ bool Session::init_instance(const Runtime &p_runtime, const String &p_app_name, 
 	}
 	display_info_version = version_of(XR_DXR_DISPLAY_INFO_EXTENSION_NAME);
 	// Optional.
-	atlas_capture_enabled = version_of(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) != 0;
+	atlas_capture_enabled = version_of(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME) >= ATLAS_CAPTURE_MIN_SPEC;
 	if (atlas_capture_enabled) {
 		enabled.push_back(XR_DXR_ATLAS_CAPTURE_EXTENSION_NAME);
 	}
