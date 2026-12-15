@@ -43,9 +43,10 @@ First version.
 - `DisplayXRInterface.get_singleton()`, `call_when_running()`,
   `session_started`, and the tracking mode in `eye_tracking_changed`.
 - Own session: on a machine with several GPUs the runtime is pointed at
-  Godot's GPU (`DXR_D3D_FORCE_GPU`, unless set); if it still picks another
-  one, 3D does not start. A session that stays stopped falls back to 2D after
-  3 seconds; a loss reported by a frame call ends the session like a loss
+  Godot's GPU (`DXR_D3D_FORCE_GPU`, unless set; it overrides the Dashboard's
+  Target GPU); if it still picks another one, 3D does not start. A session
+  that stays stopped falls back to 2D after 3 seconds, until the rig's
+  `start()` is called again; a loss reported by a frame call ends the session like a loss
   event. Godot's separate render thread mode (also `--render-thread`) is
   refused. The window is moved again when the display's position arrives
   late, and found on the right monitor on mixed-DPI desktops.

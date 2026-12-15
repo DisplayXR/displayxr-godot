@@ -391,7 +391,7 @@ func _ready() -> void:
 | `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
-| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D; on the OpenXR module path Godot runs the session's lifecycle. |
+| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D (the rig's `start()` starts DisplayXR again); on the OpenXR module path Godot runs the session's lifecycle. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
 
@@ -704,6 +704,11 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`.
+- The plugin's own session does not come back by itself after a fall back to
+  2D: when the runtime stops the session for over 3 s (a screen lock, another
+  app taking the display), the game continues in 2D. Call `start()` on the
+  rig to start it again, for example when the window gets the focus back
+  (`NOTIFICATION_APPLICATION_FOCUS_IN`).
 - On the plugin's own session the main viewport's 2D units follow the render
   size, so fixed-size Controls change size with the display mode (see
   [2D units](#2d-units)). Godot 4.8 gives an extension's XR interface no
@@ -721,7 +726,8 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   runs in 2D. Use the default (Safe).
 - Godot and the runtime must render on the same GPU. On a machine with
   several GPUs the plugin's own session asks the runtime for Godot's GPU
-  (`DXR_D3D_FORCE_GPU`, unless it is already set); if the runtime still uses
+  (`DXR_D3D_FORCE_GPU`, unless it is already set), which overrides the Target
+  GPU chosen for the game in the DisplayXR Dashboard; if the runtime still uses
   another one, the game runs in 2D. Choose Godot's GPU with `--gpu-index` or
   in Windows' graphics settings, or set `DXR_D3D_FORCE_GPU` (`scanout`,
   `igpu`, `dgpu` or an adapter index) yourself.
