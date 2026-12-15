@@ -10,17 +10,23 @@ allowed-tools: Read, Grep, Glob, Bash, PowerShell, Edit, Write
 /release v0.2.0
   ├─ Pre-flight (clean tree, on main, version newer, no tag or release yet)
   ├─ VERSION + CHANGELOG.md, commit "Release v0.2.0", tag, push
-  ├─ CI (lint.yml) on the tag: builds Windows, Linux and Android, then the
-  │  release job zips addons/displayxr into displayxr-godot-0.2.0.zip and
-  │  drafts the GitHub Release with it
-  ├─ Sign the Windows libraries in that zip, upload it over the draft's zip
+  ├─ CI (lint.yml) on the tag: builds Windows, Linux, macOS and Android,
+  │  then the release job zips addons/displayxr into
+  │  displayxr-godot-0.2.0.zip and drafts the GitHub Release with it
+  ├─ Sign the Windows libraries in that zip (provider runner or local
+  │  certificate), upload it over the draft's zip; stop if unsigned
+  ├─ macOS .framework: not signed or notarized; the release notes tell
+  │  users to clear the quarantine flag
   ├─ Publish the draft
   └─ Verify and report
 ```
 
 The libraries are built in CI, not here. Only the Windows DLLs are signed;
 they load into the user's editor and game, and Smart App Control blocks
-unsigned ones.
+unsigned ones. The macOS `.framework` is neither signed nor notarized (that
+needs an Apple Developer ID, which this flow does not have): the release job
+adds a line to the notes on `xattr -dr com.apple.quarantine addons/displayxr`,
+and the README says the same. Linux and Android libraries need no signing.
 
 ## Version argument
 
@@ -78,18 +84,58 @@ mkdir "$D/zip" && (cd "$D/zip" && unzip -q "../displayxr-godot-X.Y.Z.zip")
 BIN="$D/zip/addons/displayxr/bin"
 ```
 
-Sign the `*.dll` files in `$BIN` one of two ways:
+Sign the `*.dll` files in `$BIN` one of two ways.
 
-- **Provider runner** (`DXR_SIGN_REPO` is set in the local environment; this
-  public repo names no provider): zip only the DLLs to `unsigned.zip`, upload
-  it as a temporary pre-release of `$DXR_SIGN_REPO`, run its `sign-artifact`
-  workflow with `release_tag` set to that pre-release, watch the run,
-  `gh run download <run> -n signed` (it holds `signed.zip`), unzip it over
-  `$BIN`, then delete the temporary pre-release with `--cleanup-tag`. The
-  Unreal plugin's release skill has the full commands. Do not name a shell
-  variable `TMP` on Windows git-bash: it breaks gh's temp files.
-- **Local certificate** (`SIGN_CMD` is set):
-  `powershell -NoProfile -ExecutionPolicy Bypass -File Scripts\sign-release.ps1 -Path <BIN as a Windows path> -SignCmd "$SIGN_CMD"`.
+**Provider runner.** The signing provider is named by `DXR_SIGN_REPO` (this
+public repo names none). A fresh shell rarely has it: read it from the
+runtime repo's untracked `.env.local`, taking only that line (the file holds
+other secrets, so never `source` it). The line is written
+`export DXR_SIGN_REPO=...`, so the pattern must allow the `export ` prefix.
+Set `DXR_RUNTIME_REPO` if the runtime is not checked out at the default path.
+
+```bash
+RUNTIME_REPO="${DXR_RUNTIME_REPO:-$HOME/Documents/GitHub/displayxr-runtime}"
+[ -z "$DXR_SIGN_REPO" ] && export DXR_SIGN_REPO=$(grep -m1 -E '^(export[[:space:]]+)?DXR_SIGN_REPO=' "$RUNTIME_REPO/.env.local" 2>/dev/null | cut -d= -f2- | tr -d "\"'")
+[ -z "$DXR_SIGN_REPO" ] && echo "DXR_SIGN_REPO is not set (no $RUNTIME_REPO/.env.local line): the provider runner cannot sign."
+```
+
+With it set and its `sign-artifact` workflow reachable
+(`gh workflow view sign-artifact -R "$DXR_SIGN_REPO"`), sign on the runner.
+Do not name a shell variable `TMP` on Windows git-bash: it breaks gh's temp
+files.
+
+```bash
+SIGN_REPO="$DXR_SIGN_REPO"
+mkdir -p "$D/in" "$D/out"
+cp "$BIN"/*.dll "$D/in/"
+if command -v zip >/dev/null; then (cd "$D/in" && zip -q "$D/unsigned.zip" *.dll)
+else powershell -NoProfile -Command "Compress-Archive -Path '$(cygpath -w "$D/in")\*.dll' -DestinationPath '$(cygpath -w "$D/unsigned.zip")' -Force"; fi
+PAYLOAD_TAG="sign-godot-$(date +%s)-$$"
+gh release create "$PAYLOAD_TAG" -R "$SIGN_REPO" --prerelease --title "$PAYLOAD_TAG" \
+   --notes "temporary godot-signing payload (deleted after signing)" "$D/unsigned.zip"
+SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+gh workflow run sign-artifact -R "$SIGN_REPO" -f release_tag="$PAYLOAD_TAG"
+RID=""
+for _ in $(seq 1 20); do
+  RID=$(gh run list -R "$SIGN_REPO" --workflow sign-artifact --event workflow_dispatch \
+          --limit 8 --json databaseId,createdAt \
+          --jq "[.[]|select(.createdAt>=\"$SINCE\")]|sort_by(.createdAt)|last|.databaseId // empty")
+  [ -n "$RID" ] && break; sleep 4
+done
+if [ -n "$RID" ] && gh run watch "$RID" -R "$SIGN_REPO" --interval 15 --exit-status; then
+  gh run download "$RID" -R "$SIGN_REPO" -n signed -D "$(cygpath -w "$D/out" 2>/dev/null || echo "$D/out")"
+fi
+gh release delete "$PAYLOAD_TAG" -R "$SIGN_REPO" --yes --cleanup-tag
+ls -l "$D/out/signed.zip"   # must exist and be non-empty; a green run alone proves nothing
+if command -v unzip >/dev/null; then unzip -qo "$D/out/signed.zip" -d "$BIN"
+else powershell -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$D/out/signed.zip")' -DestinationPath '$(cygpath -w "$BIN")' -Force"; fi
+```
+
+If `signed.zip` did not arrive, do not unzip anything: the DLLs are still
+unsigned (the check below says so).
+
+**Local certificate** (`SIGN_CMD` is set, on Windows):
+`powershell -NoProfile -ExecutionPolicy Bypass -File Scripts\sign-release.ps1 -Path <BIN as a Windows path> -SignCmd "$SIGN_CMD"`.
 
 Then verify, counting successes (never failures) and failing closed:
 
