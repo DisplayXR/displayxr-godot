@@ -344,8 +344,7 @@ void DisplayXRInterface::_uninitialize() {
 
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
-	update_root_3d_scale(false);
-	update_root_screen_aa(false);
+	update_root_3d(false);
 	features.detach(initialized);
 	if (openxr_module) {
 		// Godot's session goes on without DisplayXR: the wrapper stops
@@ -789,122 +788,90 @@ void DisplayXRInterface::update_root_canvas(bool p_active) {
 	}
 }
 
-void DisplayXRInterface::update_root_3d_scale(bool p_active) {
+void DisplayXRInterface::update_root_3d(bool p_active) {
 	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
 	Window *root = tree ? tree->get_root() : nullptr;
 	if (!root) {
 		return;
 	}
-	const float current = root->get_scaling_3d_scale();
-	const Viewport::Scaling3DMode current_mode = root->get_scaling_3d_mode();
-	const float current_bias = root->get_texture_mipmap_bias();
+	// The game's own settings. The plugin never writes the root's properties:
+	// it sets the rendering server's values only, so these stay the game's.
+	const float game_scale = root->get_scaling_3d_scale();
+	const Viewport::Scaling3DMode game_mode = root->get_scaling_3d_mode();
+	const float game_bias = root->get_texture_mipmap_bias();
+	const Viewport::ScreenSpaceAA game_aa = root->get_screen_space_aa();
 	const bool root_xr = p_active && root->is_using_xr();
+	const bool stereo = root_xr && (openxr_module || view_count > 1);
+
+	Root3D wanted = { game_scale, game_mode, game_bias, game_aa };
 	// keep_2d_size: the own session renders the 3D scene at the view size.
-	const bool keep_size = root_xr && keep_2d_size && !openxr_module;
-	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) write each view
-	// to the render target's own texture, not to the XR image: in stereo the
-	// views come out black on the own session and cropped on the OpenXR
-	// module. Bilinear while the views render in stereo; the game's mode is
-	// back in 2D (the own session's one view) and when DisplayXR stops.
-	const Viewport::Scaling3DMode game_mode = (scale_3d_set && current_mode == scale_3d_mode_applied) ? scale_3d_mode_base : current_mode;
-	const bool stereo = openxr_module || view_count > 1;
-	const bool spatial_upscaler = game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL;
-	const bool replace_upscaler = root_xr && stereo && spatial_upscaler;
-	if (keep_size || replace_upscaler) {
-		if (!scale_3d_set) {
-			scale_3d_base = current;
-			scale_3d_mode_base = current_mode;
-			mip_bias_base = current_bias;
-			scale_3d_set = true;
-		} else {
-			// A value the game set meanwhile is its own.
-			if (current != scale_3d_applied) {
-				scale_3d_base = current;
-			}
-			if (current_mode != scale_3d_mode_applied) {
-				scale_3d_mode_base = current_mode;
-			}
-			if (current_bias != mip_bias_applied) {
-				mip_bias_base = current_bias;
-			}
-		}
-		const float factor = keep_size ? render_scale_3d : 1.0f;
-		const float wanted = std::clamp(scale_3d_base * factor, MIN_SCALE_3D, MAX_SCALE_3D);
-		// Godot's default bilinear scaling, by a whole factor: nearest instead.
-		// The runtime scales the target back down to the view, which then gets
-		// the rendered pixels unchanged; bilinear both ways would soften them.
-		const bool nearest = keep_size && render_exact_3d && factor < 1.0f && scale_3d_base == 1.0f && scale_3d_mode_base == Viewport::SCALING_3D_MODE_BILINEAR;
-		Viewport::Scaling3DMode wanted_mode = nearest ? Viewport::SCALING_3D_MODE_NEAREST : scale_3d_mode_base;
-		if (replace_upscaler) {
-			wanted_mode = Viewport::SCALING_3D_MODE_BILINEAR;
-			if (!upscaler_replaced_logged) {
-				upscaler_replaced_logged = true;
-				dxr::log_warn("Godot 4.8's ", scale_3d_mode_base == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
-						" scaling does not render stereo views: bilinear while the views render in stereo.");
-			}
-		}
-		if (wanted_mode != current_mode) {
-			root->set_scaling_3d_mode(wanted_mode);
-		}
-		if (wanted != current) {
-			root->set_scaling_3d_scale(wanted);
+	if (root_xr && keep_2d_size && !openxr_module) {
+		const float factor = render_scale_3d;
+		wanted.scale = std::clamp(game_scale * factor, MIN_SCALE_3D, MAX_SCALE_3D);
+		// Godot's default bilinear scaling, by a whole factor: nearest
+		// instead. The runtime scales the target back down to the view, which
+		// then gets the rendered pixels unchanged; bilinear both ways would
+		// soften them.
+		if (render_exact_3d && factor < 1.0f && game_scale == 1.0f && game_mode == Viewport::SCALING_3D_MODE_BILINEAR) {
+			wanted.mode = Viewport::SCALING_3D_MODE_NEAREST;
 		}
 		// Godot samples textures log2(scale) mips finer below scale 1, for
 		// upscalers that rebuild detail. Here the runtime scales the target
 		// back down to the view, so the textures want the bias of the game's
 		// own scale: Godot's extra for this one is taken back out.
-		const float bias = mip_bias_base + std::log2(std::clamp(scale_3d_base, MIN_SCALE_3D, 1.0f)) - std::log2(std::min(wanted, 1.0f));
-		if (bias != current_bias) {
-			root->set_texture_mipmap_bias(bias);
-		}
-		scale_3d_applied = wanted;
-		scale_3d_mode_applied = wanted_mode;
-		mip_bias_applied = bias;
-	} else if (scale_3d_set) {
-		scale_3d_set = false;
-		if (current_mode == scale_3d_mode_applied) {
-			root->set_scaling_3d_mode(scale_3d_mode_base);
-		}
-		if (current == scale_3d_applied) {
-			root->set_scaling_3d_scale(scale_3d_base);
-		}
-		if (current_bias == mip_bias_applied) {
-			root->set_texture_mipmap_bias(mip_bias_base);
+		// (The difference first: exactly the game's bias at its own scale.)
+		wanted.bias = game_bias + (std::log2(std::clamp(game_scale, MIN_SCALE_3D, 1.0f)) - std::log2(std::clamp(wanted.scale, MIN_SCALE_3D, 1.0f)));
+	}
+	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) and its SMAA
+	// write each view to the render target's own texture, not to the XR
+	// image: in stereo the views come out black on the own session and
+	// cropped on the OpenXR module. Bilinear and FXAA while the views render
+	// in stereo.
+	if (stereo && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
+		wanted.mode = Viewport::SCALING_3D_MODE_BILINEAR;
+		if (!upscaler_replaced_logged) {
+			upscaler_replaced_logged = true;
+			dxr::log_warn("Godot 4.8's ", game_mode == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
+					" scaling does not render stereo views: bilinear while the views render in stereo.");
 		}
 	}
-}
-
-void DisplayXRInterface::update_root_screen_aa(bool p_active) {
-	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
-	Window *root = tree ? tree->get_root() : nullptr;
-	if (!root) {
-		return;
-	}
-	// Godot 4.8's SMAA, like the spatial upscalers, writes each view to the
-	// render target's own texture, not to the XR image: where the 3D scene
-	// renders at the target's size, stereo views come out black. FXAA while
-	// the views render in stereo; the game's SMAA is back in 2D (the own
-	// session's one view) and when DisplayXR stops.
-	const Viewport::ScreenSpaceAA current = root->get_screen_space_aa();
-	const Viewport::ScreenSpaceAA game_aa = (screen_aa_set && current == screen_aa_applied) ? screen_aa_base : current;
-	const bool stereo = openxr_module || view_count > 1;
-	if (p_active && root->is_using_xr() && stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
-		screen_aa_base = game_aa;
-		screen_aa_set = true;
-		screen_aa_applied = Viewport::SCREEN_SPACE_AA_FXAA;
-		if (current != screen_aa_applied) {
-			root->set_screen_space_aa(screen_aa_applied);
-		}
+	if (stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
+		wanted.aa = Viewport::SCREEN_SPACE_AA_FXAA;
 		if (!smaa_replaced_logged) {
 			smaa_replaced_logged = true;
 			dxr::log_warn("Godot 4.8's SMAA can leave stereo views black: FXAA while the views render in stereo.");
 		}
-	} else if (screen_aa_set) {
-		screen_aa_set = false;
-		if (current == screen_aa_applied) {
-			root->set_screen_space_aa(screen_aa_base);
-		}
 	}
+
+	const Root3D game = { game_scale, game_mode, game_bias, game_aa };
+	const bool override = !(wanted == game);
+	if (!override && !root_3d_overridden) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID viewport = root->get_viewport_rid();
+	// The game's setters write the server when a value changes (the scale's
+	// on every call), over the plugin's: those go back on top. Once the
+	// override ends, the game's own values go back.
+	const Root3D &to = override ? wanted : game;
+	const bool first = override != root_3d_overridden;
+	if (first || to.mode != root_3d_pushed.mode || game.mode != root_3d_game_seen.mode) {
+		rs->viewport_set_scaling_3d_mode(viewport, (RenderingServer::ViewportScaling3DMode)to.mode);
+	}
+	// Every frame: the server skips an unchanged scale.
+	rs->viewport_set_scaling_3d_scale(viewport, to.scale);
+	if (first || to.bias != root_3d_pushed.bias || game.bias != root_3d_game_seen.bias) {
+		rs->viewport_set_texture_mipmap_bias(viewport, to.bias);
+	}
+	if (first || to.aa != root_3d_pushed.aa || game.aa != root_3d_game_seen.aa) {
+		rs->viewport_set_screen_space_aa(viewport, (RenderingServer::ViewportScreenSpaceAA)to.aa);
+	}
+	if (first || !(to == root_3d_pushed)) {
+		root_3d_generation++; // get_display_info() reports it
+	}
+	root_3d_overridden = override;
+	root_3d_pushed = to;
+	root_3d_game_seen = game;
 }
 
 void DisplayXRInterface::log_plain_ui() const {
@@ -972,8 +939,7 @@ void DisplayXRInterface::_process() {
 	// After the render target: input and Controls use this frame's size, and
 	// the 3D scene renders at this frame's view size.
 	update_root_canvas(true);
-	update_root_3d_scale(true);
-	update_root_screen_aa(true);
+	update_root_3d(true);
 	// Once per session, at the first stereo frame (the own session draws 2D
 	// in its 2D mode; Godot's OpenXR module always renders both views).
 	if (!plain_ui_checked && (openxr_module || (view_count > 1 && swapchain.is_valid()))) {
@@ -1258,10 +1224,11 @@ Dictionary DisplayXRInterface::get_display_info() const {
 			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
 	// A copy: a Dictionary is shared, and a script's changes must not reach
 	// the cache.
-	if (key == display_info_key && !display_info_cache.is_empty()) {
+	if (key == display_info_key && root_3d_generation == display_info_root_3d && !display_info_cache.is_empty()) {
 		return display_info_cache.duplicate(true);
 	}
 	display_info_key = key;
+	display_info_root_3d = root_3d_generation;
 
 	const dxr::DisplayInfo &d = s.get_display_info();
 	Dictionary info;
@@ -1305,6 +1272,14 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["render_size"] = size;
 	info["view_count"] = (int64_t)active_view_count();
 	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
+	if (root_3d_overridden) {
+		Dictionary render_3d;
+		render_3d["scaling_3d_scale"] = root_3d_pushed.scale;
+		render_3d["scaling_3d_mode"] = (int64_t)root_3d_pushed.mode;
+		render_3d["texture_mipmap_bias"] = root_3d_pushed.bias;
+		render_3d["screen_space_aa"] = (int64_t)root_3d_pushed.aa;
+		info["render_3d"] = render_3d;
+	}
 	display_info_cache = info;
 	return info.duplicate(true);
 }

@@ -223,13 +223,23 @@ func _process(_delta: float) -> void:
 		first_visible = visible
 	elif visible != first_visible and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
 		failures.append("frame %d: the main viewport is %s in %s mode, %s before" % [frame, visible, "3D" if is_3d else "2D", first_visible])
-	# Below 3D scale 1 Godot samples textures log2(scale) mips finer; the own
-	# session takes that back out (the sample's own bias is 0, its scale 1).
+	# The plugin sets the main viewport's 3D settings in the rendering server
+	# only: its own properties keep the sample's (scale 1, bias 0).
+	if get_viewport().scaling_3d_scale != 1.0 or get_viewport().texture_mipmap_bias != 0.0:
+		failures.append("frame %d: the main viewport's own 3D scale %f / mipmap bias %f changed" % [frame, get_viewport().scaling_3d_scale, get_viewport().texture_mipmap_bias])
+	# With keep_2d_size the own session renders 3D modes' scene at the view
+	# size, and takes Godot's log2(scale) finer mips for it back out.
 	if path == "d3d12_direct" and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
-		var scale_3d := get_viewport().scaling_3d_scale
+		var render_3d: Dictionary = info.get("render_3d", {})
+		var scale_3d: float = render_3d.get("scaling_3d_scale", 1.0)
+		var bias: float = render_3d.get("texture_mipmap_bias", 0.0)
 		var expected_bias := -log(scale_3d) / log(2.0) if scale_3d < 1.0 else 0.0
-		if absf(get_viewport().texture_mipmap_bias - expected_bias) > 0.001:
-			failures.append("frame %d: texture mipmap bias %f at 3D scale %f, %f expected" % [frame, get_viewport().texture_mipmap_bias, scale_3d, expected_bias])
+		if is_3d and scale_3d >= 1.0:
+			failures.append("frame %d: 3D renders the scene at 3D scale %f" % [frame, scale_3d])
+		if not is_3d and not render_3d.is_empty():
+			failures.append("frame %d: 2D renders with %s" % [frame, render_3d])
+		if absf(bias - expected_bias) > 0.001:
+			failures.append("frame %d: texture mipmap bias %f at 3D scale %f, %f expected" % [frame, bias, scale_3d, expected_bias])
 
 	if switches == 0:
 		check_once()

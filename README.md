@@ -300,16 +300,19 @@ DisplayXR stops.
   mode (`displayxr/rendering/keep_2d_size`, on by default), so Controls keep
   their size when the display switches between 2D and 3D. In 3D the 3D scene
   renders at the view size of the mode (at most the window's) through the
-  root viewport's 3D resolution scale (`Viewport.scaling_3d_scale`,
-  multiplied with the game's own), and Godot scales it up into the render
-  target. When the window is a
+  root viewport's 3D resolution scale (the game's own `scaling_3d_scale`
+  times the view's share of the window), and Godot scales it up into the
+  render target. When the window is a
   whole multiple of the view (half of it on a display with two views side by
   side), Godot's default bilinear scaling is swapped for nearest: the runtime
   scales the target back down to the view, so the views get the rendered
   pixels unchanged. Godot's automatic texture mipmap bias for that scale is
-  taken back out of `Viewport.texture_mipmap_bias`, so textures look as they
-  would at the view size. The game's own scale, mode and bias come back in
-  2D and when DisplayXR stops. With the setting off the render target is the view size,
+  taken back out, so textures look as they would at the view size. The
+  plugin sets these in the rendering server only: the root viewport's
+  properties keep the game's values, a value the game changes applies at
+  once (combined as above in 3D), and `get_display_info().render_3d` reports
+  what Godot renders with. In 2D and when DisplayXR stops the game's own
+  settings render again. With the setting off the render target is the view size,
   and fixed-size Controls show larger in 3D than in 2D and change size at
   each switch. A display zone does not change the render target: the runtime
   scales the views into the zone.
@@ -409,8 +412,9 @@ func _ready() -> void:
 | `eye_tracking_modes` | `PackedStringArray`: `"managed"`, `"manual"`, or empty if the display has no eye tracking. |
 | `default_eye_tracking_mode` | The mode the display starts in (only with eye tracking). |
 | `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime. |
-| `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `get_viewport().scaling_3d_scale`. |
+| `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `render_3d.scaling_3d_scale`. |
 | `path` | `"openxr_module"` or `"d3d12_direct"`. |
+| `render_3d` | Only while the plugin renders the main viewport's 3D scene with other settings than the game's own: `scaling_3d_scale`, `scaling_3d_mode`, `texture_mipmap_bias` and `screen_space_aa`, as Godot renders with them now (see [2D units](#2d-units) and [Limitations](#limitations)). The main viewport's own properties keep the game's values. |
 
 | Signal | When |
 |---|---|
@@ -788,8 +792,10 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
   come out black or cropped. While the views render in stereo the plugin
-  uses bilinear scaling and FXAA in their place (it logs this once) and
-  gives the game's own settings back in 2D and when DisplayXR stops.
+  renders with bilinear scaling and FXAA in their place (it logs this once,
+  and `get_display_info().render_3d` shows it). The root viewport's
+  properties keep the game's settings, which render again in 2D and when
+  DisplayXR stops.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
   flags them in the main scene, and the log lists the visible ones at the

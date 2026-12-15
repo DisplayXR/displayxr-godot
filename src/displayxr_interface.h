@@ -221,14 +221,14 @@ private:
 	// them into the viewport's 2D units, which Controls, DisplayXRWindowUI
 	// and the rig's screen points use. Put back when XR stops.
 	void update_root_canvas(bool p_active);
-	// With keep_2d_size on the own session: the root viewport's 3D
-	// resolution scale is the game's own times the mode's view size over the
-	// render target, with nearest scaling for a whole factor from Godot's
-	// default, and the texture mipmap bias Godot adds for that scale taken
-	// back out. A value the game sets meanwhile becomes its own; the game's
-	// values are put back when XR stops.
-	void update_root_3d_scale(bool p_active);
-	void update_root_screen_aa(bool p_active);
+	// The main viewport's 3D settings in the rendering server; its own
+	// properties stay the game's. With keep_2d_size on the own session the
+	// 3D scale is the game's own times the mode's view size over the render
+	// target, with nearest scaling for a whole factor from Godot's default,
+	// and the texture mipmap bias Godot adds for that scale taken back out.
+	// In stereo, FSR 1 / MetalFX spatial become bilinear and SMAA FXAA. The
+	// game's own values go back when none of that applies.
+	void update_root_3d(bool p_active);
 	// Logs the visible CanvasLayers and root-canvas Controls that Godot does
 	// not draw into stereo views (not DisplayXRWindowUI).
 	void log_plain_ui() const;
@@ -308,19 +308,20 @@ private:
 	static constexpr uint64_t VIEWPORT_SCAN_FRAMES = 30;
 	float render_scale_3d = 1.0f;
 	bool render_exact_3d = false; // the target is a whole multiple of the view
-	bool scale_3d_set = false;
-	float scale_3d_base = 1.0f; // the game's own Viewport.scaling_3d_scale
-	float scale_3d_applied = 1.0f; // the scale last set by the plugin
-	Viewport::Scaling3DMode scale_3d_mode_base = Viewport::SCALING_3D_MODE_BILINEAR;
-	Viewport::Scaling3DMode scale_3d_mode_applied = Viewport::SCALING_3D_MODE_BILINEAR;
-	float mip_bias_base = 0.0f; // the game's own Viewport.texture_mipmap_bias
-	float mip_bias_applied = 0.0f; // the bias last set by the plugin
+	struct Root3D {
+		float scale = 1.0f; // Viewport.scaling_3d_scale
+		Viewport::Scaling3DMode mode = Viewport::SCALING_3D_MODE_BILINEAR;
+		float bias = 0.0f; // Viewport.texture_mipmap_bias
+		Viewport::ScreenSpaceAA aa = Viewport::SCREEN_SPACE_AA_DISABLED;
+		bool operator==(const Root3D &p_other) const {
+			return scale == p_other.scale && mode == p_other.mode && bias == p_other.bias && aa == p_other.aa;
+		}
+	};
+	bool root_3d_overridden = false; // the server has the plugin's values
+	Root3D root_3d_pushed; // what the plugin last set in the server
+	Root3D root_3d_game_seen; // the game's values at that time
+	uint32_t root_3d_generation = 0;
 	bool upscaler_replaced_logged = false; // once per session
-	// The root's screen-space AA: the game's own, and FXAA in place of its
-	// SMAA while the views render in stereo (update_root_screen_aa()).
-	bool screen_aa_set = false;
-	Viewport::ScreenSpaceAA screen_aa_base = Viewport::SCREEN_SPACE_AA_DISABLED;
-	Viewport::ScreenSpaceAA screen_aa_applied = Viewport::SCREEN_SPACE_AA_DISABLED;
 	bool smaa_replaced_logged = false; // once per session
 	// Viewport.scaling_3d_scale's range.
 	static constexpr float MIN_SCALE_3D = 0.1f;
@@ -344,6 +345,7 @@ private:
 	// get_display_info(), rebuilt when what it reports changes.
 	mutable Dictionary display_info_cache;
 	mutable uint64_t display_info_key = 0;
+	mutable uint32_t display_info_root_3d = 0; // root_3d_generation of the cache
 
 	// For the log.
 	int64_t frames_submitted = 0;
