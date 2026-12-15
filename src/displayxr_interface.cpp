@@ -335,6 +335,13 @@ void DisplayXRInterface::_uninitialize() {
 void DisplayXRInterface::teardown() {
 	update_root_canvas(false);
 	features.detach(initialized);
+	if (openxr_module) {
+		// Godot's session goes on without DisplayXR: the wrapper stops
+		// changing its frames (is_in_use()), and the OS cursor comes back.
+		if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+			ext->interface_stopped();
+		}
+	}
 	if (swapchain.is_valid() || session.get_session() != XR_NULL_HANDLE) {
 		dxr::wait_queue_idle(d3d_device, d3d_queue);
 	}

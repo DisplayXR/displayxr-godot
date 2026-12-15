@@ -75,9 +75,14 @@ public:
 
 	// For DisplayXRInterface, which stays the script-facing interface.
 	bool is_active() const;
+	// Active, and DisplayXRInterface runs on it: only then does the wrapper
+	// change Godot's frames (rig, zone, cursor, layers, window placement).
+	bool is_in_use() const;
+	// DisplayXRInterface stopped: the runtime draws no cursor from now on.
+	void interface_stopped();
 	// DisplayXRWindowUI layers can be drawn (window binding on, a renderer
 	// the copy supports).
-	bool can_draw_window_layers() const { return is_active() && window_layers.has_factory(); }
+	bool can_draw_window_layers() const { return is_in_use() && window_layers.has_factory(); }
 	// DisplayXRLocal2D layers too (XR_DXR_local_3d_zone on the instance).
 	bool can_draw_local_2d_layers() const { return can_draw_window_layers() && features.has_local_2d(); }
 	const DisplayXRFeatures &get_features() const { return features; }

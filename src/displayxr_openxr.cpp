@@ -44,6 +44,16 @@ bool DisplayXROpenXRExtension::is_active() const {
 	return session.get_session() != XR_NULL_HANDLE && !session.is_lost();
 }
 
+bool DisplayXROpenXRExtension::is_in_use() const {
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	return is_active() && xr && xr->is_initialized() && xr->is_openxr_module();
+}
+
+void DisplayXROpenXRExtension::interface_stopped() {
+	features.stop_cursor();
+	frame_views.clear();
+}
+
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
 	r_events.insert(r_events.end(), pending_events.begin(), pending_events.end());
 	pending_events.clear();
@@ -218,7 +228,7 @@ void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_viewport) {
 }
 
 int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
-	return (int32_t)window_layers.get_count();
+	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
 
 uint64_t DisplayXROpenXRExtension::_get_composition_layer(int32_t p_index) {
@@ -236,7 +246,7 @@ uint64_t DisplayXROpenXRExtension::_set_view_locate_info_and_get_next_pointer(vo
 	// Godot locates its views (the ones it submits) with the same rig, so the
 	// submitted poses and fovs match what the rig node renders with. A display
 	// zone goes in front of the rig, as on the wrapper's own locate.
-	if (!is_active() || !session.has_view_rig()) {
+	if (!is_in_use() || !session.has_view_rig()) {
 		return as_handle(p_next_pointer);
 	}
 	// Godot locates before the wrappers' _on_process: this frame's zone first.
@@ -254,7 +264,7 @@ void DisplayXROpenXRExtension::begin_features_frame() {
 
 uint64_t DisplayXROpenXRExtension::_set_projection_layer_and_get_next_pointer(void *p_next_pointer) {
 	// The display zone binds Godot's projection layer to the zone's rect.
-	if (!is_active()) {
+	if (!is_in_use()) {
 		return as_handle(p_next_pointer);
 	}
 	return as_handle(features.chain_projection_layer(p_next_pointer));
@@ -293,6 +303,12 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 	if (layer_provider && !layer_format_picked) {
 		pick_window_layer_format();
+	}
+	if (!is_in_use()) {
+		// Godot's session runs without DisplayXR on it (not started yet, or
+		// stopped): no views, no window placement.
+		frame_views.clear();
+		return;
 	}
 	session.poll_display_info();
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
