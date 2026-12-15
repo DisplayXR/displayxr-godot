@@ -912,9 +912,9 @@ void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
 
 bool DisplayXRInterface::is_runtime_available() {
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
-		if (ext->is_active()) {
-			return true;
-		}
+		// Godot's OpenXR module owns the runtime: DisplayXR runs only on its
+		// session, so not where the wrapper turned that session down.
+		return ext->is_active();
 	}
 	return dxr::Runtime::probe();
 }

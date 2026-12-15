@@ -152,7 +152,7 @@
 		<method name="is_runtime_available" qualifiers="static">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the active OpenXR runtime is DisplayXR and its library is installed, or if Godot's OpenXR module runs a DisplayXR session. It does not start anything.
+				Returns [code]true[/code] if DisplayXR can run. With Godot's OpenXR module on: if the module's session is a DisplayXR one the plugin took (not one it turned down, for example for a missing extension). Otherwise: if the active OpenXR runtime is DisplayXR and its library is installed. It does not start anything.
 			</description>
 		</method>
 		<method name="is_session_running" qualifiers="const">
