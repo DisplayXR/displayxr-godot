@@ -15,6 +15,7 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/viewport_texture.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -404,9 +405,21 @@ void DisplayXRInterface::teardown() {
 			// (two in 3D) over one camera view and renders nothing.
 			// Setting a content scale value (the same one) resizes it now.
 			root->set_content_scale_mode(root->get_content_scale_mode());
+			rebuild_render_target(root);
 		}
 		dxr::log_info("stopped.");
 	}
+}
+
+void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
+	const Ref<ViewportTexture> texture = p_viewport->get_texture();
+	if (texture.is_null() || texture->get_width() <= 0 || texture->get_height() <= 0) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID viewport = p_viewport->get_viewport_rid();
+	rs->viewport_set_size(viewport, 0, 0, 0);
+	rs->viewport_set_size(viewport, texture->get_width(), texture->get_height(), 1);
 }
 
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {

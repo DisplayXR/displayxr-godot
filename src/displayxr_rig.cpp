@@ -245,7 +245,8 @@ void DisplayXRRig::restore_view_count(Viewport *p_viewport) const {
 	// XR gave the SubViewport the views' count, and turning XR off leaves
 	// it: two views over one camera view render nothing. A stretching
 	// container refuses a size change from here, so stretch is off for the
-	// moment (turning it back on sizes the viewport as before).
+	// moment (turning it back on sizes the viewport as before). Then the
+	// render target, which may keep its layers at an unchanged size.
 	SubViewport *sub = Object::cast_to<SubViewport>(p_viewport);
 	if (!sub || sub->get_view_count() == viewport_view_count) {
 		return;
@@ -259,6 +260,7 @@ void DisplayXRRig::restore_view_count(Viewport *p_viewport) const {
 	if (stretch) {
 		container->set_stretch(true);
 	}
+	DisplayXRInterface::rebuild_render_target(sub);
 }
 
 void DisplayXRRig::set_server_projection() {

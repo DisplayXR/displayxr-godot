@@ -39,6 +39,7 @@ namespace godot {
 
 class DisplayXROpenXRExtension;
 class DisplayXRWindowUI;
+class Viewport;
 
 class DisplayXRInterface : public XRInterfaceExtension {
 	GDCLASS(DisplayXRInterface, XRInterfaceExtension);
@@ -122,6 +123,14 @@ public:
 
 	// From the rig nodes (DisplayXRCamera / DisplayXRDisplay), once per frame.
 	void set_rig(const dxr::RigParams &p_rig);
+	// After XR is turned off on p_viewport (which drops Godot's XR image
+	// override): Godot rebuilds a render target only when the server-side
+	// size or view count changes, and Viewport.set_use_xr(false) has already
+	// set the server's view count to one, so at an unchanged size the target
+	// keeps the views' layers and the plain view renders nothing. Emptying
+	// the server-side size and setting it again at the viewport's size, with
+	// one view, rebuilds it.
+	static void rebuild_render_target(Viewport *p_viewport);
 	// What the runtime says about the display (zero sizes until it knows).
 	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
 	// This frame's views (relative to the rig node), on either path.
