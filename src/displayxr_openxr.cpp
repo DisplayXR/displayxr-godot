@@ -306,7 +306,11 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 	}
 	// Only the running interface reads them. Until it starts, the session
 	// keeps its own state; queued, they would replay stale signals then.
-	if (!is_in_use()) {
+	// Not is_in_use(): a loss (LOSS_PENDING, instance loss pending) has just
+	// made the session inactive, and its SESSION_LOST must reach the
+	// interface, which falls back to 2D on it.
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	if (!xr || !xr->is_initialized() || !xr->is_openxr_module()) {
 		pending_events.clear();
 	}
 	return consumed;
