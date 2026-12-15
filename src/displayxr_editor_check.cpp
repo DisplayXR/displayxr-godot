@@ -603,18 +603,21 @@ DisplayXRProjectCheck::DisplayXRProjectCheck() {
 	add_button("Check Again", false, "check_again");
 	connect("custom_action", callable_mp(this, &DisplayXRProjectCheck::on_custom_action));
 
+	// Everything wrapped scrolls: before the first layout a wrapped label is
+	// next to no width wide, so its minimum height is a character per line,
+	// and the dialog would grow to it (past the screen) and stay that tall.
+	ScrollContainer *scroll = memnew(ScrollContainer);
+	scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	add_child(scroll);
 	VBoxContainer *content = memnew(VBoxContainer);
-	add_child(content);
+	content->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	scroll->add_child(content);
 	summary = memnew(Label);
 	summary->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	content->add_child(summary);
-	ScrollContainer *scroll = memnew(ScrollContainer);
-	scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
-	scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	content->add_child(scroll);
 	rows = memnew(VBoxContainer);
 	rows->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	scroll->add_child(rows);
+	content->add_child(rows);
 }
 
 void DisplayXRProjectCheck::_notification(int p_what) {
