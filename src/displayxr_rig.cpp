@@ -144,6 +144,7 @@ void DisplayXRRig::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			release_picking();
+			show_container_drawing();
 			plain_eye_applied = false;
 			view_origin_applied = false;
 		} break;
@@ -210,6 +211,7 @@ bool DisplayXRRig::start() {
 		viewport->set_use_xr(true);
 		enabled_viewport_xr = true;
 	}
+	update_container_drawing();
 	// For the next frame's views: the scene processes after the XR server.
 	push_rig(xr);
 	// Before the next physics frame: Godot turns its own object picking off
@@ -245,6 +247,7 @@ void DisplayXRRig::detach() {
 			restore_view_count(viewport);
 		}
 	}
+	show_container_drawing();
 	update_plain_camera();
 	set_server_projection();
 	apply_plain_eye();
@@ -270,6 +273,53 @@ void DisplayXRRig::restore_view_count(Viewport *p_viewport) const {
 		container->set_stretch(true);
 	}
 	DisplayXRInterface::rebuild_render_target(sub);
+}
+
+void DisplayXRRig::update_container_drawing() {
+	// A SubViewportContainer draws its SubViewport's texture as one 2D image.
+	// In XR that texture can have a layer per view, which Godot cannot draw:
+	// it logs an error every frame. The runtime covers the window while
+	// DisplayXR runs, so the rig hides the container's drawing in the
+	// rendering server only. The node stays visible, so the SubViewport
+	// keeps rendering.
+	SubViewportContainer *container = nullptr;
+	if (xr_active && is_inside_tree()) {
+		const SubViewport *sub = Object::cast_to<SubViewport>(get_viewport());
+		if (sub && sub->is_using_xr()) {
+			container = Object::cast_to<SubViewportContainer>(sub->get_parent());
+		}
+	}
+	if (container && ObjectID(container->get_instance_id()) == hidden_container) {
+		return;
+	}
+	show_container_drawing();
+	if (!container) {
+		return;
+	}
+	hidden_container = ObjectID(container->get_instance_id());
+	RenderingServer::get_singleton()->canvas_item_set_visible(container->get_canvas_item(), false);
+	// Showing the node again sets the server's visibility again.
+	container->connect("visibility_changed", callable_mp(this, &DisplayXRRig::on_container_visibility_changed));
+}
+
+void DisplayXRRig::show_container_drawing() {
+	if (!hidden_container.is_valid()) {
+		return;
+	}
+	SubViewportContainer *container = Object::cast_to<SubViewportContainer>(ObjectDB::get_instance((uint64_t)hidden_container));
+	hidden_container = ObjectID();
+	if (!container) {
+		return; // freed: nothing to restore
+	}
+	container->disconnect("visibility_changed", callable_mp(this, &DisplayXRRig::on_container_visibility_changed));
+	RenderingServer::get_singleton()->canvas_item_set_visible(container->get_canvas_item(), container->is_visible());
+}
+
+void DisplayXRRig::on_container_visibility_changed() {
+	const SubViewportContainer *container = hidden_container.is_valid() ? Object::cast_to<SubViewportContainer>(ObjectDB::get_instance((uint64_t)hidden_container)) : nullptr;
+	if (container && container->is_visible()) {
+		RenderingServer::get_singleton()->canvas_item_set_visible(container->get_canvas_item(), false);
+	}
 }
 
 void DisplayXRRig::set_server_projection() {
@@ -318,6 +368,8 @@ void DisplayXRRig::process_rig() {
 			detach();
 		}
 	}
+	// A script may turn the SubViewport's XR on after the rig attached.
+	update_container_drawing();
 	if (!xr_active) {
 		update_plain_camera();
 		return;

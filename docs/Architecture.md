@@ -226,7 +226,11 @@ is loaded directly, as in the Unreal plugin (its ADR-001).
    - turn off Godot's vsync (`xrWaitFrame` paces the loop);
    - make the interface primary and create the swapchain.
 3. The rig node makes itself current and turns on XR for its viewport (and
-   turns it off again if DisplayXR stops, also in a `SubViewport`).
+   turns it off again if DisplayXR stops, also in a `SubViewport`). A
+   `SubViewportContainer` cannot draw an XR `SubViewport` (its texture has a
+   layer per view), so while DisplayXR runs the rig hides the container's
+   canvas item in the rendering server only; the node stays visible and the
+   `SubViewport` keeps rendering.
 
 Any failure tears down what was made, and the node renders as a 2D camera.
 Once the session runs (`READY`, `xrBeginSession`), Godot's vsync is off:

@@ -138,6 +138,9 @@ private:
 	void process_rig();
 	void attach(const DisplayXRInterface *p_xr);
 	void detach();
+	void update_container_drawing();
+	void show_container_drawing();
+	void on_container_visibility_changed();
 	void push_rig(DisplayXRInterface *p_xr) const;
 	// The frustum of p_eye this frame in the node's space: the located views
 	// while this rig renders them, else the plain camera's.
@@ -160,6 +163,9 @@ private:
 	// This rig turned on its viewport's XR mode (start()) and turns it off.
 	bool enabled_viewport_xr = false;
 	int viewport_view_count = 1; // a SubViewport's view count before XR
+	// The SubViewportContainer whose drawing this rig hides while its
+	// SubViewport renders the views (update_container_drawing()).
+	ObjectID hidden_container;
 	// The plain eye relative to the node, and whether the rendering server's
 	// camera transform carries it.
 	Transform3D plain_eye;
