@@ -88,7 +88,9 @@ First version.
   texture mipmap bias Godot adds for that scale taken back out. There
   `get_display_info().render_size` is the render target (the window's size),
   no longer the view size: the 3D scene renders at `render_size` times
-  `render_3d.scaling_3d_scale`.
+  `render_3d.scaling_3d_scale`. The window-size target costs video memory
+  (about 760 MiB more on an 8K display), not frame time; turn the setting off
+  on a GPU with little memory.
 - While the views render in stereo, the root's FSR 1 or MetalFX spatial
   scaling renders as bilinear and its SMAA as FXAA: Godot 4.8 writes their
   output to the render target's own texture, not to the XR image, so the

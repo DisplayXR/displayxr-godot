@@ -317,6 +317,11 @@ DisplayXR stops.
   each switch. A display zone does not change the render target: the runtime
   scales the views into the zone.
 
+  The setting costs video memory, not frame time: the render target and the
+  swapchain images behind it are the window's size rather than the view's.
+  On an 8K display (a 7680x4320 window, 3840x2160 views) that is about
+  760 MiB more. On a GPU with little memory, turn it off.
+
 The zone's rect is in window pixels and a `DisplayXRLocal2D` rect in
 fractions of the window, so both stay put on the screen when the units
 change.
@@ -701,7 +706,7 @@ with `adb logcat`: the plugin's lines are under Godot's `godot` tag, with the
 | `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
-| `displayxr/rendering/keep_2d_size` | on | On the plugin's own session, keep the main viewport at the window size in every display mode, so Controls keep their size (see [2D units](#2d-units)). |
+| `displayxr/rendering/keep_2d_size` | on | On the plugin's own session, keep the main viewport at the window size in every display mode, so Controls keep their size (see [2D units](#2d-units)). Costs video memory: about 760 MiB more on an 8K display; turn it off on a GPU with little memory. |
 | `displayxr/input/hand_tracking` | on | Hand tracking on the plugin's own session (see [Hands and controllers](#hands-and-controllers)). |
 | `displayxr/input/controllers` | on | Controllers and the stylus on the plugin's own session. |
 | `displayxr/cursor_depth/enabled` | off | Start with the [depth-aware cursor](#depth-aware-cursor) on. |
