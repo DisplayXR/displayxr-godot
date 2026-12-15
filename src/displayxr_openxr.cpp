@@ -169,7 +169,10 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 		return;
 	}
 	// The child window stays until the instance goes, shown while the
-	// session lives: the runtime presents into it.
+	// session lives and DisplayXR follows it: the runtime presents into it.
+	// If attaching fails it stays hidden: DisplayXR does not start, Godot
+	// submits no layers, and a shown child would cover the game's own image
+	// with an empty frame.
 	if (!session.attach_session((XrSession)p_session)) {
 		session.shutdown();
 		return;
