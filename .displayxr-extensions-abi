@@ -1,0 +1,19 @@
+# OpenXR extension header pin.
+#
+# The DisplayXR OpenXR extension headers vendored under
+#   src/thirdparty/openxr/XR_DXR_*.h
+# are copied VERBATIM from DisplayXR/displayxr-extensions (include/openxr/),
+# the extensions' specification repository, at the commit below. The
+# `abi-guard` CI job (.github/workflows/lint.yml) fetches those headers at this
+# ref and fails the build if the vendored copies have drifted.
+#
+# To adopt a newer spec: set this SHA to the new displayxr-extensions commit,
+# re-copy every XR_DXR_*.h header listed in the abi-guard job from
+# displayxr-extensions at that SHA into src/thirdparty/openxr/, and rebuild.
+# Keep this as a full 40-char commit SHA (immutable), not a branch name.
+#
+# The plugin is a downstream consumer of the extensions, released on its own
+# cadence. This file is the only coupling between the two repos.
+
+# display_info spec 28, view_rig spec 5, win32_window_binding spec 9.
+65d6391b2e466b0351255ae3af16040413ebecdf

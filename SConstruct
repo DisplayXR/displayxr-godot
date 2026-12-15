@@ -1,0 +1,36 @@
+#!/usr/bin/env python
+# DisplayXR Godot plugin build.
+#
+#   scons                       # editor/debug build  (target=template_debug)
+#   scons target=template_release
+#
+# The library lands in project/addons/displayxr/bin/, which is the addon folder
+# you copy into a Godot project.
+
+import os
+
+env = Environment(tools=["default"], PLATFORM="")
+
+# Godot 4.8 changed the XR camera API (get_camera_offsets / get_camera_projections),
+# so the bindings are generated from the 4.8 extension API dumped from the editor:
+#   Godot_v4.8-stable_win64_console.exe --headless --dump-extension-api
+env["custom_api_file"] = File("api/extension_api-4-8.json").abspath
+
+env = SConscript("godot-cpp/SConstruct", {"env": env})
+
+if env["platform"] != "windows":
+    print("DisplayXR Godot plugin: only Windows (D3D12) is supported in this version.")
+    Exit(1)
+
+env.Append(CPPPATH=["src/", "src/thirdparty/"])
+env.Append(CPPDEFINES=["XR_NO_PROTOTYPES", "WIN32_LEAN_AND_MEAN", "NOMINMAX"])
+env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32"])
+
+sources = Glob("src/*.cpp")
+
+library = env.SharedLibrary(
+    "project/addons/displayxr/bin/libdisplayxr{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
+    source=sources,
+)
+
+Default(library)

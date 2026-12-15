@@ -1,0 +1,18 @@
+# Godot
+project/.godot/
+
+# Build output
+project/addons/displayxr/bin/
+src/**/*.obj
+src/*.obj
+*.os
+*.pdb
+*.ilk
+*.exp
+*.lib
+.sconsign*.dblite
+__pycache__/
+
+# Editors
+.vs/
+.vscode/
