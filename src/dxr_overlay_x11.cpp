@@ -27,6 +27,7 @@
 
 #include "dxr_common.h"
 
+#include <atomic>
 #include <cstring>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -160,9 +161,12 @@ void *open_display() {
 // errors on the plugin's connection (a window that is already gone) are
 // counted instead; errors on any other connection go to the handler that was
 // set before. A request without a reply reports its error later: XSync
-// inside the trap to catch it.
+// inside the trap to catch it. The runtime shares the connection from its
+// own thread, and its handler call can come on that thread: an error of the
+// runtime's in the few calls a trap spans counts as the trap's (the plugin
+// tries again next frame) and is not logged.
 XErrorHandler previous_handler = nullptr; // never count_error itself
-int trapped_errors = 0;
+std::atomic<int> trapped_errors{ 0 };
 
 int count_error(void *p_display, void *p_event) {
 	if (p_display == x_display) {
