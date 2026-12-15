@@ -57,12 +57,6 @@ bool get_setting_bool(const char *p_name, bool p_default) {
 	return (bool)dxr::get_setting(p_name, p_default);
 }
 
-bool root_renders_xr() {
-	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
-	Window *root = tree ? tree->get_root() : nullptr;
-	return root && root->is_using_xr();
-}
-
 } // namespace
 
 DisplayXRInterface *DisplayXRInterface::singleton = nullptr;
@@ -370,6 +364,8 @@ void DisplayXRInterface::teardown() {
 	session.shutdown();
 	overlay.destroy();
 	rig_in_subviewport = false; // a rig says it again when it starts
+	xr_subviewport = ObjectID();
+	next_viewport_scan = 0;
 	// The runtime DLL stays loaded (see dxr_runtime.h).
 
 	XRServer *xr_server = XRServer::get_singleton();
@@ -535,16 +531,17 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 	// their size. Without it the target is the view size. A display zone
 	// keeps the size either way: the zone's views are framed to the zone and
 	// the runtime scales them into it.
-	// A rig in a SubViewport renders that SubViewport at the target size,
-	// which the root's 3D scale does not reach: it gets the view size. (The
-	// rig says so before it starts the interface, and turns its viewport's
-	// XR on only once the interface runs; once the root renders the views,
-	// that is what counts.)
+	// A SubViewport that renders the views (a rig's, or a plain XRCamera3D's)
+	// gets the target size, which the root's 3D scale does not reach: it gets
+	// the view size. Until a viewport renders them, the rig that starts the
+	// interface says where it is (it turns its viewport's XR on only once
+	// the interface runs).
 	const dxr::ViewLayout layout = session.layout_for_window(window_w, window_h);
 	Size2i size(layout.width, layout.height);
 	float scale_3d = 1.0f;
 	bool exact_3d = false;
-	if (keep_2d_size && (!rig_in_subviewport || root_renders_xr())) {
+	const XrViewport xr_viewport = find_xr_viewport();
+	if (keep_2d_size && (xr_viewport == XR_VIEWPORT_ROOT || (xr_viewport == XR_VIEWPORT_NONE && !rig_in_subviewport))) {
 		// The larger axis ratio, so neither axis renders below the view (the
 		// other is then rendered larger and scaled down). Godot truncates
 		// target * scale to whole pixels, so half a pixel of the larger window
@@ -586,6 +583,39 @@ void DisplayXRInterface::update_render_target(bool p_force) {
 		failed_size = size;
 		failed_views = views_wanted;
 	}
+}
+
+DisplayXRInterface::XrViewport DisplayXRInterface::find_xr_viewport() {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return XR_VIEWPORT_NONE;
+	}
+	if (root->is_using_xr()) {
+		return XR_VIEWPORT_ROOT;
+	}
+	if (xr_subviewport.is_valid()) {
+		const Viewport *known = Object::cast_to<Viewport>(ObjectDB::get_instance((uint64_t)xr_subviewport));
+		if (known && known->is_inside_tree() && known->is_using_xr()) {
+			return XR_VIEWPORT_SUB;
+		}
+		xr_subviewport = ObjectID();
+		next_viewport_scan = 0;
+	}
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (frame < next_viewport_scan) {
+		return XR_VIEWPORT_NONE;
+	}
+	next_viewport_scan = frame + VIEWPORT_SCAN_FRAMES;
+	const TypedArray<Node> found = root->find_children("*", "SubViewport", true, false);
+	for (int64_t i = 0; i < found.size(); i++) {
+		const Viewport *viewport = Object::cast_to<Viewport>(found[i]);
+		if (viewport && viewport->is_using_xr()) {
+			xr_subviewport = ObjectID(viewport->get_instance_id());
+			return XR_VIEWPORT_SUB;
+		}
+	}
+	return XR_VIEWPORT_NONE;
 }
 
 bool DisplayXRInterface::recreate_swapchain(uint32_t p_width, uint32_t p_height, uint32_t p_layers) {

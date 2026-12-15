@@ -135,7 +135,8 @@ public:
 	// one view, rebuilds it.
 	static void rebuild_render_target(Viewport *p_viewport);
 	// From a rig before it starts the interface: it renders in a SubViewport,
-	// which the root viewport's 3D scale (keep_2d_size) does not reach.
+	// which the root viewport's 3D scale (keep_2d_size) does not reach. Used
+	// only until a viewport renders the views (see find_xr_viewport()).
 	void set_rig_in_subviewport(bool p_in_subviewport) { rig_in_subviewport = p_in_subviewport; }
 	// What the runtime says about the display (zero sizes until it knows).
 	const dxr::DisplayInfo &get_native_display_info() const { return active_session().get_display_info(); }
@@ -292,6 +293,18 @@ private:
 	// the 3D scene renders at the view size, render_scale_3d of it.
 	bool keep_2d_size = true;
 	bool rig_in_subviewport = false; // the rig's viewport is not the root
+	// Which viewport renders the views: the root, a SubViewport (the last
+	// one found is kept; a search runs at most every VIEWPORT_SCAN_FRAMES
+	// frames while none is known), or none yet.
+	enum XrViewport {
+		XR_VIEWPORT_NONE,
+		XR_VIEWPORT_ROOT,
+		XR_VIEWPORT_SUB,
+	};
+	XrViewport find_xr_viewport();
+	ObjectID xr_subviewport;
+	uint64_t next_viewport_scan = 0;
+	static constexpr uint64_t VIEWPORT_SCAN_FRAMES = 30;
 	float render_scale_3d = 1.0f;
 	bool render_exact_3d = false; // the target is a whole multiple of the view
 	bool scale_3d_set = false;
