@@ -133,9 +133,10 @@ the session (the render region changes inside it). XRInterfaceExtension has
 no render region in 4.8, so on the own session `keep_2d_size` (on by default)
 keeps the target at the window size in every mode and renders the 3D scene
 at the mode's view size through the root's 3D resolution scale instead
-(`update_root_3d_scale`: the game's own scale times view / target; the game's
-values come back in 2D and at teardown, and a value the game sets meanwhile
-becomes its own). Godot scales the 3D image up into the target and the
+(`update_root_3d`: the game's own scale times view / target, set in the
+rendering server only, so the Viewport's properties keep the game's values;
+those render again in 2D and at teardown, and a value the game sets
+meanwhile is read the next frame). Godot scales the 3D image up into the target and the
 runtime scales the target down into the view. For a whole factor (2x on a
 two-view side-by-side display) and Godot's default bilinear mode, the plugin
 sets nearest scaling: each rendered pixel becomes a 2x2 block, which the
