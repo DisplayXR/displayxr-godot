@@ -41,8 +41,9 @@ the same console.
 
 ## Rules
 
-- Include `dxr_d3d12.h` (Windows / D3D12 headers) last in a `.cpp`, never in a
-  header: `windows.h` macros break godot-cpp headers.
+- Include `dxr_d3d12.h` (Windows / D3D12 headers) after every godot-cpp header
+  in a `.cpp`, never in a header: `windows.h` macros break godot-cpp headers.
+  Other Windows headers may follow it.
 - Godot 4.8 asks the interface for views through `_get_camera_offsets` /
   `_get_camera_projections`, and only while a tracker of the camera's name
   exists (`head` on the own session, `/displayxr/rig` on the OpenXR module).
