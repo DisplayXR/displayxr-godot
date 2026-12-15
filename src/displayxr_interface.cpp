@@ -880,11 +880,25 @@ void DisplayXRInterface::log_plain_ui() const {
 	if (!root) {
 		return;
 	}
+	// A rig's views in a SubViewportContainer are not UI (the rig hides the
+	// container while they run). A node with a rig under it is not listed;
+	// the items under it are, as if they were at the top.
+	std::vector<const Node *> view_hosts;
+	const TypedArray<Node> cameras = root->find_children("*", "XRCamera3D", true, false);
+	for (int64_t i = 0; i < cameras.size(); i++) {
+		const Node *camera = Object::cast_to<Node>(cameras[i]);
+		for (const Node *up = camera ? camera->get_parent() : nullptr; up && up != root; up = up->get_parent()) {
+			view_hosts.push_back(up);
+		}
+	}
+	auto has_views = [&](const Node *p_node) {
+		return std::find(view_hosts.begin(), view_hosts.end(), p_node) != view_hosts.end();
+	};
 	PackedStringArray hidden;
 	const TypedArray<Node> layers = root->find_children("*", "CanvasLayer", true, false);
 	for (int64_t i = 0; i < layers.size(); i++) {
 		CanvasLayer *layer = Object::cast_to<CanvasLayer>(layers[i]);
-		if (layer && layer->get_viewport() == root && layer->is_visible() && !layer->get_custom_viewport() && !Object::cast_to<DisplayXRWindowUI>(layer)) {
+		if (layer && layer->get_viewport() == root && layer->is_visible() && !layer->get_custom_viewport() && !Object::cast_to<DisplayXRWindowUI>(layer) && !has_views(layer)) {
 			hidden.push_back(String("CanvasLayer ") + String(root->get_path_to(layer)));
 		}
 	}
@@ -892,7 +906,11 @@ void DisplayXRInterface::log_plain_ui() const {
 	const TypedArray<Node> items = root->find_children("*", "CanvasItem", true, false);
 	for (int64_t i = 0; i < items.size(); i++) {
 		CanvasItem *item = Object::cast_to<CanvasItem>(items[i]);
-		if (item && item->get_viewport() == root && item->is_visible_in_tree() && !item->get_canvas_layer_node() && !Object::cast_to<CanvasItem>(item->get_parent())) {
+		if (!item || item->get_viewport() != root || !item->is_visible_in_tree() || item->get_canvas_layer_node() || has_views(item)) {
+			continue;
+		}
+		const CanvasItem *parent = Object::cast_to<CanvasItem>(item->get_parent());
+		if (!parent || has_views(parent)) {
 			hidden.push_back(String(item->get_class()) + String(" ") + String(root->get_path_to(item)));
 		}
 	}

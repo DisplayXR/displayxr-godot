@@ -408,8 +408,15 @@ Finding check_main_scene(const Context &p_context) {
 
 // 2D in the main scene that Godot does not draw into stereo views.
 struct PlainUi {
-	PackedStringArray layers; // CanvasLayers that are not DisplayXRWindowUI
-	PackedStringArray controls; // Controls on the root canvas
+	struct Item {
+		String path; // from the main scene ("" for its root)
+		String shown;
+		String parent; // path of the parent node
+		bool top = false; // the parent is not a CanvasItem
+	};
+	std::vector<Item> layers; // CanvasLayers on the root canvas, not DisplayXRWindowUI
+	std::vector<Item> controls; // Controls and Node2Ds on the root canvas, in scene order
+	PackedStringArray views; // XRCamera3Ds (a rig's views)
 	// visible as a scene sets it, by path from the main scene, also on a node
 	// inside an instance (which that instance's scan then reads). The
 	// outermost scene's value wins, as when Godot instances them.
@@ -499,9 +506,11 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 	};
 	const Dictionary index = index_scene(p_state);
 	const int32_t count = p_state->get_node_count();
+	auto join = [&](const String &p_local) {
+		return p_local.is_empty() ? p_prefix : (p_prefix.is_empty() ? p_local : p_prefix.path_join(p_local));
+	};
 	auto full_path = [&](int32_t p_node) {
-		const String local = scene_path(String(p_state->get_node_path(p_node)));
-		return local.is_empty() ? p_prefix : (p_prefix.is_empty() ? local : p_prefix.path_join(local));
+		return join(scene_path(String(p_state->get_node_path(p_node))));
 	};
 	// The visible values this scene sets, before any instance in it is
 	// scanned (an instance's changed child is listed after the instance).
@@ -523,8 +532,11 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 		// ancestors. Node 0's parent is in the outer scene.
 		bool off_root = p_off_root;
 		bool parent_is_canvas_item = p_parent_is_canvas_item;
+		// Node 0's parent is in the outer scene ("" is the main scene's root).
+		String parent_path = p_prefix.contains("/") ? p_prefix.get_base_dir() : String();
 		if (i > 0) {
 			const String parent = scene_path(String(p_state->get_node_path(i, true)));
+			parent_path = join(parent);
 			parent_is_canvas_item = is_a(type_in_scene(p_state, index, parent, p_depth), "CanvasItem");
 			for (String up = parent; !off_root; up = up.contains("/") ? up.get_base_dir() : String()) {
 				const StringName type = type_in_scene(p_state, index, up, p_depth);
@@ -533,6 +545,9 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 					break;
 				}
 			}
+		}
+		if (is_a(p_state->get_node_type(i), "XRCamera3D")) {
+			r_ui.views.push_back(path);
 		}
 		// Hidden by this scene or an outer one (on an instance too).
 		if (!(bool)r_ui.visible.get(path, true)) {
@@ -556,10 +571,10 @@ void find_plain_ui(const Ref<SceneState> &p_state, const String &p_prefix, int p
 				}
 			}
 			if (!off_root && !custom_viewport && !is_a(type, "DisplayXRWindowUI")) {
-				r_ui.layers.push_back(shown);
+				r_ui.layers.push_back({ path, shown, parent_path, true });
 			}
-		} else if ((is_a(type, "Control") || is_a(type, "Node2D")) && !off_root && !parent_is_canvas_item) {
-			r_ui.controls.push_back(shown);
+		} else if ((is_a(type, "Control") || is_a(type, "Node2D")) && !off_root) {
+			r_ui.controls.push_back({ path, shown, parent_path, !parent_is_canvas_item });
 		}
 	}
 }
@@ -592,16 +607,44 @@ Finding check_plain_ui(const Context &p_context) {
 	}
 	PlainUi ui;
 	find_plain_ui(scene->get_state(), String(), 0, false, false, ui);
-	if (ui.layers.is_empty() && ui.controls.is_empty()) {
+	// A rig's views in a SubViewportContainer are not UI (the rig hides the
+	// container while they run). A node with a rig under it is not listed;
+	// the items under it are, as if they were at the top.
+	auto has_views = [&](const String &p_path) {
+		for (int64_t k = 0; k < ui.views.size(); k++) {
+			const String &view = ui.views[k];
+			if (!view.is_empty() && (p_path.is_empty() || view.begins_with(p_path + String("/")))) {
+				return true;
+			}
+		}
+		return false;
+	};
+	PackedStringArray layers;
+	for (const PlainUi::Item &layer : ui.layers) {
+		if (!has_views(layer.path)) {
+			layers.push_back(layer.shown);
+		}
+	}
+	// Scene order: a parent comes before its children.
+	PackedStringArray controls;
+	Dictionary reached; // items at the top, or under a reached item with a rig under it
+	for (const PlainUi::Item &item : ui.controls) {
+		const bool at_top = item.top || ((bool)reached.get(item.parent, false) && has_views(item.parent));
+		reached[item.path] = at_top;
+		if (at_top && !has_views(item.path)) {
+			controls.push_back(item.shown);
+		}
+	}
+	if (layers.is_empty() && controls.is_empty()) {
 		return f;
 	}
 	const String file = scene->get_path().get_file();
 	String detail;
-	if (!ui.layers.is_empty()) {
-		detail += String("CanvasLayer ") + list_some(ui.layers) + String(" in ") + file + String(": change it to a DisplayXRWindowUI to show it in 3D.");
+	if (!layers.is_empty()) {
+		detail += String("CanvasLayer ") + list_some(layers) + String(" in ") + file + String(": change it to a DisplayXRWindowUI to show it in 3D.");
 	}
-	if (!ui.controls.is_empty()) {
-		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls or Node2Ds on the root canvas: ") + list_some(ui.controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
+	if (!controls.is_empty()) {
+		detail += (detail.is_empty() ? String() : String(" ")) + String("Controls or Node2Ds on the root canvas: ") + list_some(controls) + String(" in ") + file + String("; put them under a DisplayXRWindowUI.");
 	}
 	fail(f, DisplayXRProjectCheck::STATUS_WARNING, detail);
 	return f;

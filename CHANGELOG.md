@@ -102,7 +102,8 @@ First version.
   that is not a `DisplayXRWindowUI`, `Control`s and `Node2D`s on the root
   canvas): a
   project check rule for the main scene, and a log warning listing the
-  visible ones at the first stereo frame.
+  visible ones at the first stereo frame. A `SubViewportContainer` that
+  shows a rig's `SubViewport` is not counted.
 - Version 0.1.0 (`VERSION`, `DisplayXRInterface.get_plugin_version()`, in the
   start-up log line). CI runs on every pull request; a `v*` tag builds every
   platform and drafts a GitHub Release with the addon zip, and the
