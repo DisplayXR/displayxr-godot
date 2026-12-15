@@ -22,7 +22,7 @@
 			<return type="void" />
 			<param index="0" name="callable" type="Callable" />
 			<description>
-				Calls [param callable] now if the session runs, otherwise once, when [signal session_started] is next emitted.
+				Calls [param callable] now if the session runs, otherwise once, when [signal session_started] is next emitted. A callable already waiting is not added again.
 			</description>
 		</method>
 		<method name="capture_atlas">

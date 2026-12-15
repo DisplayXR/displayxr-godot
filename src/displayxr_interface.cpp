@@ -952,7 +952,7 @@ bool DisplayXRInterface::is_display_3d() const {
 void DisplayXRInterface::call_when_running(const Callable &p_callable) {
 	if (is_session_running()) {
 		p_callable.call();
-	} else {
+	} else if (!is_connected("session_started", p_callable)) {
 		connect("session_started", p_callable, CONNECT_ONE_SHOT);
 	}
 }
