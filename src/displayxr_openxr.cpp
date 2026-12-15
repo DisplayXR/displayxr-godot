@@ -52,6 +52,7 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 void DisplayXROpenXRExtension::interface_stopped() {
 	features.stop_cursor();
 	frame_views.clear();
+	pending_events.clear();
 }
 
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
@@ -162,6 +163,7 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 		get_openxr_api()->unregister_projection_layer_extension(this);
 	}
 	session.destroy_session();
+	pending_events.clear();
 	openxr_interface.unref();
 	frame_views.clear();
 	render_size = Size2i(0, 0);
@@ -301,6 +303,11 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 		if (t == dxr::SessionEvent::MODE_CHANGED || t == dxr::SessionEvent::HARDWARE_STATE_CHANGED) {
 			session.refresh_display_info();
 		}
+	}
+	// Only the running interface reads them. Until it starts, the session
+	// keeps its own state; queued, they would replay stale signals then.
+	if (!is_in_use()) {
+		pending_events.clear();
 	}
 	return consumed;
 }

@@ -384,7 +384,7 @@ func _ready() -> void:
 
 | Signal | When |
 |---|---|
-| `session_started` | The session runs (also after the runtime restarted it). |
+| `session_started` | The session runs (also after the runtime restarted it, and when DisplayXR starts on Godot's OpenXR module while its session already runs). |
 | `display_mode_changed(is_3d)` | The display changed mode. |
 | `display_mode_request_denied(requested_3d, reason)` | The runtime refused a request. `reason` is a `ModeRequestDenial`; with `DENIED_WINDOW_HIDDEN` the runtime applies the request when the window is seen again. |
 | `hardware_display_state_changed(is_3d)` | The display's 3D hardware (the lens) switched. |

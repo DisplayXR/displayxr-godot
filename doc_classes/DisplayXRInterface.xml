@@ -265,7 +265,7 @@
 		</signal>
 		<signal name="session_started">
 			<description>
-				Emitted when the session starts running, also when the runtime starts it again after a stop. Requests made before it ran are applied first. To run code once the session runs, whether or not it already does, use [method call_when_running].
+				Emitted when the session starts running, also when the runtime starts it again after a stop, and (at the end of that frame) when DisplayXR starts on Godot's OpenXR module while its session already runs. Requests made before it ran are applied first. To run code once the session runs, whether or not it already does, use [method call_when_running].
 			</description>
 		</signal>
 		<signal name="session_stopped">

@@ -291,9 +291,11 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 	initialized = true;
 	if (p_extension->get_session().is_session_running()) {
 		// Godot's session ran before the interface started: its start event
-		// went by.
+		// went by. Scripts waiting for it (call_when_running()) hear it at the
+		// end of the frame.
 		set_vsync_for_session(true);
 		apply_queued_requests();
+		call_deferred("emit_signal", "session_started");
 	}
 	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ").");
 	return true;
