@@ -28,6 +28,7 @@ var ran_when_running := false
 var pick_clicks := 0
 var click_frame := -1
 var first_visible := Vector2()
+var first_window := Vector2i()
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRDisplay
@@ -219,8 +220,11 @@ func _process(_delta: float) -> void:
 	# The main viewport's 2D units stay the same in 2D and 3D (the swapchain's
 	# on the OpenXR module, the window's with keep_2d_size on the own session).
 	var visible := get_viewport().get_visible_rect().size
-	if first_visible == Vector2():
+	# Again from here when the window's size changes: the plugin moves the
+	# window to the 3D display whenever the display's rect arrives.
+	if first_visible == Vector2() or get_window().size != first_window:
 		first_visible = visible
+		first_window = get_window().size
 	elif visible != first_visible and ProjectSettings.get_setting("displayxr/rendering/keep_2d_size", true):
 		failures.append("frame %d: the main viewport is %s in %s mode, %s before" % [frame, visible, "3D" if is_3d else "2D", first_visible])
 	# The plugin sets the main viewport's 3D settings in the rendering server
