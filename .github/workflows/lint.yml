@@ -192,7 +192,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A draft: the release skill signs the Windows libraries, uploads the
-          # signed zip over this one and publishes it.
+          # signed zip over this one and publishes it. A re-run never replaces
+          # an existing release's zip, which may already be the signed one.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::A release for $GITHUB_REF_NAME exists already. Delete it (if it is a draft with no signed zip) and run this job again."
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "DisplayXR Godot plugin $GITHUB_REF_NAME" \
             --notes-file notes.md \
