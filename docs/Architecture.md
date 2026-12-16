@@ -424,8 +424,10 @@ times `resolution_scale`. The node stays in the main viewport, so its
 Controls get input as in any `CanvasLayer`. Once a frame, in a post-draw hook,
 `dxr::WindowLayers` copies each layer's viewport texture into a one-image
 OpenXR swapchain of the same size (made with plain OpenXR calls on the active
-session; a RenderingDevice copy on D3D12 and Vulkan, `glCopyImageSubData` on
-Compatibility) and submits it as an `XrCompositionLayerWindowSpaceDXR` over the
+session; a RenderingDevice copy on D3D12 and Vulkan, a framebuffer blit on
+Compatibility, which flips a Local2D layer's rows: the runtime reads an OpenGL
+Local2D image bottom row first, as OpenXR has it, and a window-space one top
+row first) and submits it as an `XrCompositionLayerWindowSpaceDXR` over the
 projection layer, across the whole window at the node's disparity. The copy
 runs at the main viewport's post-draw while it draws XR: Godot draws it after
 every SubViewport, so the layers show this frame's UI. With the rig in a

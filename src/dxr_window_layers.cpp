@@ -77,25 +77,59 @@ const Format FORMATS_OPENGL[] = {
 };
 
 #ifdef _WIN32
-using PFN_glCopyImageSubData = void(WINAPI *)(uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t,
-		uint32_t, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
+// The GL calls the copy makes: framebuffer objects and a blit (GL 3.0, in
+// the 3.3 context Godot's Compatibility renderer asks for, so looked up on
+// the current context) and GL 1.1 state calls (exported by opengl32.dll).
+struct GlBlit {
+	void(WINAPI *GenFramebuffers)(int32_t, uint32_t *) = nullptr;
+	void(WINAPI *DeleteFramebuffers)(int32_t, const uint32_t *) = nullptr;
+	void(WINAPI *BindFramebuffer)(uint32_t, uint32_t) = nullptr;
+	void(WINAPI *FramebufferTexture2D)(uint32_t, uint32_t, uint32_t, uint32_t, int32_t) = nullptr;
+	void(WINAPI *BlitFramebuffer)(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t) = nullptr;
+	void(WINAPI *GetIntegerv)(uint32_t, int32_t *) = nullptr;
+	uint8_t(WINAPI *IsEnabled)(uint32_t) = nullptr;
+	void(WINAPI *Enable)(uint32_t) = nullptr;
+	void(WINAPI *Disable)(uint32_t) = nullptr;
+	bool ok = false;
+};
 
-// GL 4.3 / ARB_copy_image; Godot's Compatibility renderer asks for 3.3, so
-// it is looked up on the current context.
-PFN_glCopyImageSubData gl_copy_image_sub_data() {
-	static PFN_glCopyImageSubData fn = nullptr;
+constexpr uint32_t GL_TEXTURE_2D_ = 0x0DE1;
+constexpr uint32_t GL_READ_FRAMEBUFFER_ = 0x8CA8;
+constexpr uint32_t GL_DRAW_FRAMEBUFFER_ = 0x8CA9;
+constexpr uint32_t GL_READ_FRAMEBUFFER_BINDING_ = 0x8CAA;
+constexpr uint32_t GL_DRAW_FRAMEBUFFER_BINDING_ = 0x8CA6;
+constexpr uint32_t GL_COLOR_ATTACHMENT0_ = 0x8CE0;
+constexpr uint32_t GL_COLOR_BUFFER_BIT_ = 0x4000;
+constexpr uint32_t GL_NEAREST_ = 0x2600;
+constexpr uint32_t GL_SCISSOR_TEST_ = 0x0C11;
+constexpr uint32_t GL_FRAMEBUFFER_SRGB_ = 0x8DB9;
+
+const GlBlit &gl_blit() {
+	static GlBlit gl;
 	static bool looked_up = false;
 	if (!looked_up) {
 		looked_up = true;
 		using PFN_wglGetProcAddress = PROC(WINAPI *)(LPCSTR);
-		HMODULE gl = GetModuleHandleW(L"opengl32.dll");
-		auto wgl_get_proc_address = gl ? reinterpret_cast<PFN_wglGetProcAddress>(GetProcAddress(gl, "wglGetProcAddress")) : nullptr;
-		fn = wgl_get_proc_address ? reinterpret_cast<PFN_glCopyImageSubData>(wgl_get_proc_address("glCopyImageSubData")) : nullptr;
-		if (!fn) {
-			log_warn("the OpenGL driver has no glCopyImageSubData; DisplayXRWindowUI is not shown in 3D.");
+		HMODULE module = GetModuleHandleW(L"opengl32.dll");
+		auto wgl_get_proc_address = module ? reinterpret_cast<PFN_wglGetProcAddress>(GetProcAddress(module, "wglGetProcAddress")) : nullptr;
+		if (wgl_get_proc_address) {
+			gl.GenFramebuffers = reinterpret_cast<decltype(gl.GenFramebuffers)>(wgl_get_proc_address("glGenFramebuffers"));
+			gl.DeleteFramebuffers = reinterpret_cast<decltype(gl.DeleteFramebuffers)>(wgl_get_proc_address("glDeleteFramebuffers"));
+			gl.BindFramebuffer = reinterpret_cast<decltype(gl.BindFramebuffer)>(wgl_get_proc_address("glBindFramebuffer"));
+			gl.FramebufferTexture2D = reinterpret_cast<decltype(gl.FramebufferTexture2D)>(wgl_get_proc_address("glFramebufferTexture2D"));
+			gl.BlitFramebuffer = reinterpret_cast<decltype(gl.BlitFramebuffer)>(wgl_get_proc_address("glBlitFramebuffer"));
+			gl.GetIntegerv = reinterpret_cast<decltype(gl.GetIntegerv)>(GetProcAddress(module, "glGetIntegerv"));
+			gl.IsEnabled = reinterpret_cast<decltype(gl.IsEnabled)>(GetProcAddress(module, "glIsEnabled"));
+			gl.Enable = reinterpret_cast<decltype(gl.Enable)>(GetProcAddress(module, "glEnable"));
+			gl.Disable = reinterpret_cast<decltype(gl.Disable)>(GetProcAddress(module, "glDisable"));
+		}
+		gl.ok = gl.GenFramebuffers && gl.DeleteFramebuffers && gl.BindFramebuffer && gl.FramebufferTexture2D && gl.BlitFramebuffer &&
+				gl.GetIntegerv && gl.IsEnabled && gl.Enable && gl.Disable;
+		if (!gl.ok) {
+			log_warn("the OpenGL driver has no framebuffer blit; DisplayXRWindowUI is not shown in 3D.");
 		}
 	}
-	return fn;
+	return gl;
 }
 #endif
 
@@ -105,6 +139,11 @@ public:
 		if (acquired) {
 			release();
 		}
+#ifdef _WIN32
+		if (gl_framebuffers[0] != 0) {
+			gl_blit().DeleteFramebuffers(2, gl_framebuffers); // on the GL thread, as the copies
+		}
+#endif
 		if (RenderingDevice *rd = RenderingServer::get_singleton()->get_rendering_device()) {
 			for (const RID &rid : rd_framebuffers) {
 				rd->free_rid(rid);
@@ -139,21 +178,14 @@ public:
 		return waited;
 	}
 
-	bool copy_from(const RID &p_texture) override {
+	bool copy_from(const RID &p_texture, bool p_bottom_up) override {
 		if (!waited) {
 			return false;
 		}
 		RenderingServer *rs = RenderingServer::get_singleton();
 		if (api == GraphicsApi::OPENGL) {
 #ifdef _WIN32
-			PFN_glCopyImageSubData copy = gl_copy_image_sub_data();
-			const uint32_t source = (uint32_t)rs->texture_get_native_handle(p_texture);
-			if (!copy || source == 0 || index >= gl_images.size()) {
-				return false;
-			}
-			constexpr uint32_t GL_TEXTURE_2D = 0x0DE1;
-			copy(source, GL_TEXTURE_2D, 0, 0, 0, 0, gl_images[index], GL_TEXTURE_2D, 0, 0, 0, 0, size.x, size.y, 1);
-			return true;
+			return copy_from_gl((uint32_t)rs->texture_get_native_handle(p_texture), p_bottom_up);
 #else
 			return false;
 #endif
@@ -189,6 +221,49 @@ public:
 	XrSwapchain get_handle() const override { return handle; }
 
 private:
+#ifdef _WIN32
+	// A framebuffer blit, which can flip the rows (p_bottom_up, see
+	// LayerSwapchain::copy_from()): a raw copy showed a Local2D layer upside
+	// down. It leaves Godot's framebuffer bindings, scissor test and sRGB
+	// write as it found them; sRGB write off copies the stored values as
+	// they are.
+	bool copy_from_gl(uint32_t p_source, bool p_bottom_up) {
+		const GlBlit &gl = gl_blit();
+		if (!gl.ok || p_source == 0 || index >= gl_images.size()) {
+			return false;
+		}
+		if (gl_framebuffers[0] == 0) {
+			gl.GenFramebuffers(2, gl_framebuffers);
+		}
+		int32_t read_binding = 0;
+		int32_t draw_binding = 0;
+		gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING_, &read_binding);
+		gl.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_, &draw_binding);
+		const bool scissor = gl.IsEnabled(GL_SCISSOR_TEST_) != 0;
+		const bool srgb = gl.IsEnabled(GL_FRAMEBUFFER_SRGB_) != 0;
+		if (scissor) {
+			gl.Disable(GL_SCISSOR_TEST_);
+		}
+		if (srgb) {
+			gl.Disable(GL_FRAMEBUFFER_SRGB_);
+		}
+		gl.BindFramebuffer(GL_READ_FRAMEBUFFER_, gl_framebuffers[0]);
+		gl.FramebufferTexture2D(GL_READ_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_TEXTURE_2D_, p_source, 0);
+		gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, gl_framebuffers[1]);
+		gl.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER_, GL_COLOR_ATTACHMENT0_, GL_TEXTURE_2D_, gl_images[index], 0);
+		gl.BlitFramebuffer(0, 0, size.x, size.y, 0, p_bottom_up ? size.y : 0, size.x, p_bottom_up ? 0 : size.y, GL_COLOR_BUFFER_BIT_, GL_NEAREST_);
+		gl.BindFramebuffer(GL_READ_FRAMEBUFFER_, (uint32_t)read_binding);
+		gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER_, (uint32_t)draw_binding);
+		if (srgb) {
+			gl.Enable(GL_FRAMEBUFFER_SRGB_);
+		}
+		if (scissor) {
+			gl.Enable(GL_SCISSOR_TEST_);
+		}
+		return true;
+	}
+#endif
+
 	template <typename T>
 	bool enumerate(PFN_xrEnumerateSwapchainImages p_enumerate, XrStructureType p_type, std::vector<T> &r_images) {
 		uint32_t count = 0;
@@ -210,6 +285,9 @@ private:
 	std::vector<RID> rd_images; // D3D12, Vulkan, Metal
 	std::vector<RID> rd_framebuffers; // one per image, for the layout pass
 	std::vector<uint32_t> gl_images; // OpenGL
+#ifdef _WIN32
+	uint32_t gl_framebuffers[2] = {}; // OpenGL: the copy's read and draw framebuffers
+#endif
 	uint32_t index = 0;
 	bool acquired = false;
 	bool waited = false;
@@ -511,7 +589,7 @@ void WindowLayers::render_kind(const std::vector<WindowLayerSource> &p_sources, 
 			continue;
 		}
 		layer->acquired = true;
-		if (!layer->swapchain->copy_from(source.texture)) {
+		if (!layer->swapchain->copy_from(source.texture, p_kind == WindowLayerSource::LOCAL_2D)) {
 			continue; // still released in release(), but not submitted
 		}
 		if (p_kind == WindowLayerSource::LOCAL_2D) {
