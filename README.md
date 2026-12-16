@@ -811,6 +811,11 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   app taking the display), the game continues in 2D. Call `start()` on the
   rig to start it again, for example when the window gets the focus back
   (`NOTIFICATION_APPLICATION_FOCUS_IN`).
+- Godot's fullscreen window has no minimize box, so on Windows neither a
+  click on its taskbar button nor Win+Down minimizes it (the same without the
+  plugin). A game can minimize it with
+  `DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)`, for
+  example on a key.
 - One display zone (one XR viewport). The depth cursor has no scene-depth
   source (Unity's Depth): Godot offers no stall-free depth readback to an
   extension; use Measured, Physics or your own hit point.
