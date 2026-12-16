@@ -49,10 +49,17 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 	return is_active() && xr && xr->is_initialized() && xr->is_openxr_module();
 }
 
+void DisplayXROpenXRExtension::interface_started() {
+	if (is_active()) {
+		overlay.show();
+	}
+}
+
 void DisplayXROpenXRExtension::interface_stopped() {
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
+	overlay.hide();
 }
 
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
@@ -135,9 +142,10 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 		// The runtime presents into a child of the game window, as on the
 		// D3D12 path: Godot keeps presenting its own swapchain to the window.
 		if (has_window && overlay.create_in_game_window()) {
-			// Shown in _on_session_created. If xrCreateSession fails, Godot
-			// calls no wrapper hook and carries on in 2D, and the game's own
-			// image must show.
+			// Shown once DisplayXRInterface runs on the session
+			// (interface_started()). If xrCreateSession fails, Godot calls no
+			// wrapper hook and carries on in 2D, and the game's own image
+			// must show.
 			overlay.hide();
 			window_binding = {};
 #if defined(_WIN32)
@@ -169,10 +177,10 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 		return;
 	}
 	// The child window stays until the instance goes, shown while the
-	// session lives and DisplayXR follows it: the runtime presents into it.
-	// If attaching fails it stays hidden: DisplayXR does not start, Godot
-	// submits no layers, and a shown child would cover the game's own image
-	// with an empty frame.
+	// session lives and DisplayXRInterface runs on it: the runtime presents
+	// into it. Otherwise it stays hidden: Godot submits no layers, and a
+	// shown child would cover the game's own image with an empty frame (or
+	// the last 3D one).
 	if (!session.attach_session((XrSession)p_session)) {
 		session.shutdown();
 		return;
@@ -183,7 +191,9 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	get_openxr_api()->register_projection_layer_extension(this);
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
-	overlay.show();
+	if (is_in_use()) {
+		overlay.show(); // a new session under a running interface
+	}
 	start_window_layers();
 	features.attach(&session, &frame_views, feature_extensions);
 }

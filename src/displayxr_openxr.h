@@ -78,7 +78,13 @@ public:
 	// Active, and DisplayXRInterface runs on it: only then does the wrapper
 	// change Godot's frames (rig, zone, cursor, layers, window placement).
 	bool is_in_use() const;
-	// DisplayXRInterface stopped: the runtime draws no cursor from now on.
+	// DisplayXRInterface started on Godot's session: the child window shows,
+	// and the runtime presents into it.
+	void interface_started();
+	// DisplayXRInterface stopped: the runtime draws no cursor from now on,
+	// and the child window hides. Godot's session goes on, but its frames
+	// carry no XR viewport: the runtime would show the last 3D frame over the
+	// game's own image.
 	void interface_stopped();
 	// DisplayXRWindowUI layers can be drawn (window binding on, a renderer
 	// the copy supports).

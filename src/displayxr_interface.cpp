@@ -300,6 +300,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 
 	openxr_module = true;
 	initialized = true;
+	p_extension->interface_started();
 	if (p_extension->get_session().is_session_running()) {
 		// Godot's session ran before the interface started: its start event
 		// went by. Scripts waiting for it (call_when_running()) hear it at the
