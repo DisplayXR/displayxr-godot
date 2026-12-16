@@ -50,6 +50,7 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 }
 
 void DisplayXROpenXRExtension::interface_started() {
+	overlay_hide_frames = 0;
 	if (is_active()) {
 		overlay.show();
 	}
@@ -59,6 +60,16 @@ void DisplayXROpenXRExtension::interface_stopped() {
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
+	if (is_active() && session.is_session_running()) {
+		// _on_process() counts the frames down.
+		overlay_hide_frames = OVERLAY_HIDE_FRAMES;
+	} else {
+		hide_overlay_now();
+	}
+}
+
+void DisplayXROpenXRExtension::hide_overlay_now() {
+	overlay_hide_frames = 0;
 	overlay.hide();
 }
 
@@ -213,7 +224,7 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 	frame_views.clear();
 	render_size = Size2i(0, 0);
 	// The game's own image shows again if Godot carries on without a session.
-	overlay.hide();
+	hide_overlay_now();
 }
 
 void DisplayXROpenXRExtension::start_window_layers() {
@@ -342,8 +353,12 @@ uint64_t DisplayXROpenXRExtension::_set_projection_layer_and_get_next_pointer(vo
 }
 
 void DisplayXROpenXRExtension::_on_state_stopping() {
-	// No frames from here: the runtime stops drawing the cursor.
+	// No frames from here: the runtime stops drawing the cursor, and a hide
+	// that waits for frames happens now.
 	features.stop_cursor();
+	if (overlay_hide_frames > 0) {
+		hide_overlay_now();
+	}
 }
 
 bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
@@ -373,6 +388,9 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 
 void DisplayXROpenXRExtension::_on_process() {
 	// After xrWaitFrame: the predicted display time is this frame's.
+	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
+		overlay.hide();
+	}
 	if (!is_active()) {
 		frame_views.clear();
 		return;
