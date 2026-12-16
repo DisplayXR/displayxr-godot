@@ -15,7 +15,7 @@
 // The swapchains are made here with plain OpenXR calls on the active session
 // (the plugin's own, or Godot's OpenXR module's), so their images can be
 // copy targets: a GPU copy on Godot's RenderingDevice (D3D12, Vulkan), or
-// glCopyImageSubData on the Compatibility renderer.
+// a framebuffer blit on the Compatibility renderer (see copy_from()).
 
 #pragma once
 
@@ -51,7 +51,11 @@ public:
 	virtual bool acquire() = 0;
 	// Copies p_texture (a RenderingServer texture of the swapchain's size)
 	// into the acquired image, on the render thread's command stream.
-	virtual bool copy_from(const godot::RID &p_texture) = 0;
+	// p_bottom_up: OpenGL only, the image is read with its first row at the
+	// bottom, so the copy flips the rows (Godot keeps a viewport's top row
+	// first). The runtime reads an OpenGL Local2D image so, as OpenXR has it
+	// for OpenGL images, but a window-space one top row first.
+	virtual bool copy_from(const godot::RID &p_texture, bool p_bottom_up) = 0;
 	virtual void release() = 0;
 	virtual XrSwapchain get_handle() const = 0;
 };

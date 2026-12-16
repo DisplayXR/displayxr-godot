@@ -272,7 +272,7 @@ bool DisplayXRFeatures::pointer_uv(Vector2 &r_uv) const {
 		return false; // no pointer (mouse look)
 	}
 	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds->window_get_mode(0) == DisplayServer::WINDOW_MODE_MINIMIZED) {
+	if (!ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID)) { // minimized
 		return false;
 	}
 	// Client pixels of the game window, which the runtime's window covers.

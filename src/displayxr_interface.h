@@ -299,6 +299,9 @@ private:
 	// last requested until the runtime reports it (-1 none).
 	dxr::ModeSwitch mode_switch;
 	uint64_t mode_switch_ticks_usec = 0;
+	// When the minimized window could draw again (0: not since a minimize).
+	uint64_t restored_usec = 0;
+	bool minimized_seen = false;
 	int mode_requested = -1;
 	bool root_canvas_set = false;
 	Transform2D root_canvas_saved; // the root's own global canvas transform

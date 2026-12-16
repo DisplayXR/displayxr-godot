@@ -193,6 +193,12 @@ Both nodes have `auto_start` (default on). With it off, call `start()` on the
 node when you want DisplayXR to start. `stereo_object_picking` (default on)
 is described under [Mouse picking](#mouse-picking).
 
+`uninitialize()` on the interface stops DisplayXR at once: the game goes on
+in plain 2D with no easing. For a smooth stop, call
+`request_display_mode(false)` first, then `uninitialize()` (deferred) once
+`display_mode_changed` reports 2D. If `is_display_3d()` is already false, no
+signal comes: call `uninitialize()` directly.
+
 When DisplayXR is not running (in the editor, or after a fall back to 2D) the
 node is an ordinary camera with the same framing: `DisplayXRCamera` at its
 `vertical_fov`, `DisplayXRDisplay` as seen from the display's nominal viewer
@@ -391,7 +397,7 @@ func _ready() -> void:
 | `is_session_running()` | `true` while the OpenXR session runs. |
 | `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |
-| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too. The answer arrives as a signal. Before the session runs, the request waits for it. |
+| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too; after a restore, once the window has shown for 0.3 s. A window covered by others (Show Desktop) gets its 3D back from the runtime with no event, so that one does not ease. The answer arrives as a signal. Before the session runs, the request waits for it. |
 | `is_mode_switching()` | `true` while a switch eases in or out. |
 | `mode_switch_seconds` | Property: how long the easing takes (0.18 s; 0 = at once). |
 | `get_display_info()` | Dictionary, see below. |
@@ -796,11 +802,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
-  come out black or cropped. While the views render in stereo the plugin
+  come out black or cropped. The XR image is a texture array in 2D too, which
+  FSR 1 does not take. While DisplayXR renders the main viewport the plugin
   renders with bilinear scaling and FXAA in their place (it logs this once,
   and `get_display_info().render_3d` shows it). The root viewport's
-  properties keep the game's settings, which render again in 2D and when
-  DisplayXR stops.
+  properties keep the game's settings, which render again when DisplayXR
+  stops.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
   flags them in the main scene, and the log lists the visible ones at the
@@ -810,6 +817,11 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   app taking the display), the game continues in 2D. Call `start()` on the
   rig to start it again, for example when the window gets the focus back
   (`NOTIFICATION_APPLICATION_FOCUS_IN`).
+- Godot's fullscreen window has no minimize box, so on Windows neither a
+  click on its taskbar button nor Win+Down minimizes it (the same without the
+  plugin). A game can minimize it with
+  `DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)`, for
+  example on a key.
 - One display zone (one XR viewport). The depth cursor has no scene-depth
   source (Unity's Depth): Godot offers no stall-free depth readback to an
   extension; use Measured, Physics or your own hit point.

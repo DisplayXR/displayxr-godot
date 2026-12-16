@@ -41,6 +41,10 @@ const char *SETTING_MODE_SWITCH_SECONDS = "displayxr/rendering/mode_switch_secon
 const char *SETTING_KEEP_2D_SIZE = "displayxr/rendering/keep_2d_size";
 // The Unity plugin's and the DisplayXR test apps' ramp.
 constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
+// After a restore from minimize the views stay flat this long before the 3D
+// eases in: Windows plays its restore animation from a snapshot of the window
+// meanwhile, and an ease that ran then was over before the window showed.
+constexpr uint64_t RESTORE_HOLD_USEC = 300000;
 
 // Render target changes (window resize, 2D/3D switch) take effect once the
 // wanted size has been stable this many frames, so a window drag does not
@@ -296,6 +300,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 
 	openxr_module = true;
 	initialized = true;
+	p_extension->interface_started();
 	if (p_extension->get_session().is_session_running()) {
 		// Godot's session ran before the interface started: its start event
 		// went by. Scripts waiting for it (call_when_running()) hear it at the
@@ -404,6 +409,8 @@ void DisplayXRInterface::teardown() {
 	stopped_since_ms = -1;
 	mode_switch.reset();
 	mode_switch_ticks_usec = 0;
+	restored_usec = 0;
+	minimized_seen = false;
 	mode_requested = -1;
 	rig_tracker_name = StringName("head");
 	queued_display_mode = -1;
@@ -748,14 +755,28 @@ void DisplayXRInterface::update_mode_switch() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
 	mode_switch_ticks_usec = now;
+	// Minimized: the window cannot draw. Tracked on every frame, also during a
+	// switch or while a request waits for the runtime (a request made while
+	// minimized waits until the window shows again), so that a restore is
+	// never missed.
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+	if (minimized) {
+		minimized_seen = true;
+	} else if (minimized_seen) {
+		minimized_seen = false;
+		restored_usec = now;
+	}
+	if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
+		restored_usec = 0;
+	}
 	if (!mode_switch.is_active() && mode_requested < 0 && is_session_running()) {
 		// Between switches the factor is the 3D in effect: 0 in 2D (one eye at
 		// the canvas centre, as the switch to 2D leaves it), and while the
 		// window is minimized (the runtime drops the lens and, unreported,
-		// restores it on the next frame shown), 1 in 3D, eased in.
-		DisplayServer *ds = DisplayServer::get_singleton();
-		const bool minimized = ds && ds->window_get_mode() == DisplayServer::WINDOW_MODE_MINIMIZED;
-		if (!is_display_3d() || minimized) {
+		// restores it on the next frame shown), 1 in 3D, eased in; after a
+		// restore, once RESTORE_HOLD_USEC have passed.
+		if (!is_display_3d() || minimized || restored_usec) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}
@@ -822,7 +843,6 @@ void DisplayXRInterface::update_root_3d(bool p_active) {
 	const float game_bias = root->get_texture_mipmap_bias();
 	const Viewport::ScreenSpaceAA game_aa = root->get_screen_space_aa();
 	const bool root_xr = p_active && root->is_using_xr();
-	const bool stereo = root_xr && (openxr_module || view_count > 1);
 
 	Root3D wanted = { game_scale, game_mode, game_bias, game_aa };
 	// keep_2d_size: the own session renders the 3D scene at the view size.
@@ -846,21 +866,23 @@ void DisplayXRInterface::update_root_3d(bool p_active) {
 	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) and its SMAA
 	// write each view to the render target's own texture, not to the XR
 	// image: in stereo the views come out black on the own session and
-	// cropped on the OpenXR module. Bilinear and FXAA while the views render
-	// in stereo.
-	if (stereo && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
+	// cropped on the OpenXR module. The XR image is a texture array in every
+	// display mode (the own session's 2D mode renders one view into it), and
+	// FSR 1 takes no array: a 2D frame is black too. Bilinear and FXAA while
+	// the main viewport renders into the XR image.
+	if (root_xr && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
 		wanted.mode = Viewport::SCALING_3D_MODE_BILINEAR;
 		if (!upscaler_replaced_logged) {
 			upscaler_replaced_logged = true;
 			dxr::log_warn("Godot 4.8's ", game_mode == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
-					" scaling does not render stereo views: bilinear while the views render in stereo.");
+					" scaling does not render into DisplayXR's views: bilinear while DisplayXR renders the main viewport.");
 		}
 	}
-	if (stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
+	if (root_xr && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
 		wanted.aa = Viewport::SCREEN_SPACE_AA_FXAA;
 		if (!smaa_replaced_logged) {
 			smaa_replaced_logged = true;
-			dxr::log_warn("Godot 4.8's SMAA can leave stereo views black: FXAA while the views render in stereo.");
+			dxr::log_warn("Godot 4.8's SMAA can leave DisplayXR's views black: FXAA while DisplayXR renders the main viewport.");
 		}
 	}
 

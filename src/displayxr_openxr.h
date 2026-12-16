@@ -78,7 +78,16 @@ public:
 	// Active, and DisplayXRInterface runs on it: only then does the wrapper
 	// change Godot's frames (rig, zone, cursor, layers, window placement).
 	bool is_in_use() const;
-	// DisplayXRInterface stopped: the runtime draws no cursor from now on.
+	// DisplayXRInterface started on Godot's session: the child window shows,
+	// and the runtime presents into it.
+	void interface_started();
+	// DisplayXRInterface stopped: the runtime draws no cursor from now on,
+	// and the child window hides. Godot's session goes on, but its frames
+	// carry no XR viewport: the runtime would show the last 3D frame over the
+	// game's own image. While the session runs, the child hides only once
+	// Godot has presented its 2D image (OVERLAY_HIDE_FRAMES); until then the
+	// window holds the mirror of the last 3D frame, the left view at the
+	// top left.
 	void interface_stopped();
 	// DisplayXRWindowUI layers can be drawn (window binding on, a renderer
 	// the copy supports).
@@ -123,6 +132,12 @@ private:
 	StringName rig_tracker;
 	dxr::Session session;
 	dxr::OverlayWindow overlay;
+	// Frames left before the child window hides after interface_stopped();
+	// 0 = nothing pending. The frame that stops draws the 2D image and
+	// presents it at its end; one more frame lets it reach the screen.
+	static constexpr int OVERLAY_HIDE_FRAMES = 2;
+	int overlay_hide_frames = 0;
+	void hide_overlay_now();
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

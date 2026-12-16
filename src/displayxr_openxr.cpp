@@ -49,10 +49,28 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 	return is_active() && xr && xr->is_initialized() && xr->is_openxr_module();
 }
 
+void DisplayXROpenXRExtension::interface_started() {
+	overlay_hide_frames = 0;
+	if (is_active()) {
+		overlay.show();
+	}
+}
+
 void DisplayXROpenXRExtension::interface_stopped() {
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
+	if (is_active() && session.is_session_running()) {
+		// _on_process() counts the frames down.
+		overlay_hide_frames = OVERLAY_HIDE_FRAMES;
+	} else {
+		hide_overlay_now();
+	}
+}
+
+void DisplayXROpenXRExtension::hide_overlay_now() {
+	overlay_hide_frames = 0;
+	overlay.hide();
 }
 
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
@@ -135,9 +153,10 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 		// The runtime presents into a child of the game window, as on the
 		// D3D12 path: Godot keeps presenting its own swapchain to the window.
 		if (has_window && overlay.create_in_game_window()) {
-			// Shown in _on_session_created. If xrCreateSession fails, Godot
-			// calls no wrapper hook and carries on in 2D, and the game's own
-			// image must show.
+			// Shown once DisplayXRInterface runs on the session
+			// (interface_started()). If xrCreateSession fails, Godot calls no
+			// wrapper hook and carries on in 2D, and the game's own image
+			// must show.
 			overlay.hide();
 			window_binding = {};
 #if defined(_WIN32)
@@ -169,10 +188,10 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 		return;
 	}
 	// The child window stays until the instance goes, shown while the
-	// session lives and DisplayXR follows it: the runtime presents into it.
-	// If attaching fails it stays hidden: DisplayXR does not start, Godot
-	// submits no layers, and a shown child would cover the game's own image
-	// with an empty frame.
+	// session lives and DisplayXRInterface runs on it: the runtime presents
+	// into it. Otherwise it stays hidden: Godot submits no layers, and a
+	// shown child would cover the game's own image with an empty frame (or
+	// the last 3D one).
 	if (!session.attach_session((XrSession)p_session)) {
 		session.shutdown();
 		return;
@@ -183,7 +202,9 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	get_openxr_api()->register_projection_layer_extension(this);
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
-	overlay.show();
+	if (is_in_use()) {
+		overlay.show(); // a new session under a running interface
+	}
 	start_window_layers();
 	features.attach(&session, &frame_views, feature_extensions);
 }
@@ -203,7 +224,7 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 	frame_views.clear();
 	render_size = Size2i(0, 0);
 	// The game's own image shows again if Godot carries on without a session.
-	overlay.hide();
+	hide_overlay_now();
 }
 
 void DisplayXROpenXRExtension::start_window_layers() {
@@ -332,8 +353,12 @@ uint64_t DisplayXROpenXRExtension::_set_projection_layer_and_get_next_pointer(vo
 }
 
 void DisplayXROpenXRExtension::_on_state_stopping() {
-	// No frames from here: the runtime stops drawing the cursor.
+	// No frames from here: the runtime stops drawing the cursor, and a hide
+	// that waits for frames happens now.
 	features.stop_cursor();
+	if (overlay_hide_frames > 0) {
+		hide_overlay_now();
+	}
 }
 
 bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
@@ -363,6 +388,9 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 
 void DisplayXROpenXRExtension::_on_process() {
 	// After xrWaitFrame: the predicted display time is this frame's.
+	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
+		overlay.hide();
+	}
 	if (!is_active()) {
 		frame_views.clear();
 		return;
