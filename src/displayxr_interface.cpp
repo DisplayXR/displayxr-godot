@@ -839,7 +839,6 @@ void DisplayXRInterface::update_root_3d(bool p_active) {
 	const float game_bias = root->get_texture_mipmap_bias();
 	const Viewport::ScreenSpaceAA game_aa = root->get_screen_space_aa();
 	const bool root_xr = p_active && root->is_using_xr();
-	const bool stereo = root_xr && (openxr_module || view_count > 1);
 
 	Root3D wanted = { game_scale, game_mode, game_bias, game_aa };
 	// keep_2d_size: the own session renders the 3D scene at the view size.
@@ -863,21 +862,23 @@ void DisplayXRInterface::update_root_3d(bool p_active) {
 	// Godot 4.8's spatial upscalers (FSR 1, MetalFX spatial) and its SMAA
 	// write each view to the render target's own texture, not to the XR
 	// image: in stereo the views come out black on the own session and
-	// cropped on the OpenXR module. Bilinear and FXAA while the views render
-	// in stereo.
-	if (stereo && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
+	// cropped on the OpenXR module. The XR image is a texture array in every
+	// display mode (the own session's 2D mode renders one view into it), and
+	// FSR 1 takes no array: a 2D frame is black too. Bilinear and FXAA while
+	// the main viewport renders into the XR image.
+	if (root_xr && (game_mode == Viewport::SCALING_3D_MODE_FSR || game_mode == Viewport::SCALING_3D_MODE_METALFX_SPATIAL)) {
 		wanted.mode = Viewport::SCALING_3D_MODE_BILINEAR;
 		if (!upscaler_replaced_logged) {
 			upscaler_replaced_logged = true;
 			dxr::log_warn("Godot 4.8's ", game_mode == Viewport::SCALING_3D_MODE_FSR ? "FSR 1" : "MetalFX spatial",
-					" scaling does not render stereo views: bilinear while the views render in stereo.");
+					" scaling does not render into DisplayXR's views: bilinear while DisplayXR renders the main viewport.");
 		}
 	}
-	if (stereo && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
+	if (root_xr && game_aa == Viewport::SCREEN_SPACE_AA_SMAA) {
 		wanted.aa = Viewport::SCREEN_SPACE_AA_FXAA;
 		if (!smaa_replaced_logged) {
 			smaa_replaced_logged = true;
-			dxr::log_warn("Godot 4.8's SMAA can leave stereo views black: FXAA while the views render in stereo.");
+			dxr::log_warn("Godot 4.8's SMAA can leave DisplayXR's views black: FXAA while DisplayXR renders the main viewport.");
 		}
 	}
 

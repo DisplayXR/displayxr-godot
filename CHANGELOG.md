@@ -91,13 +91,14 @@ First version.
   `render_3d.scaling_3d_scale`. The window-size target costs video memory
   (about 760 MiB more on an 8K display), not frame time; turn the setting off
   on a GPU with little memory.
-- While the views render in stereo, the root's FSR 1 or MetalFX spatial
-  scaling renders as bilinear and its SMAA as FXAA: Godot 4.8 writes their
-  output to the render target's own texture, not to the XR image, so the
-  views came out black or cropped.
+- While DisplayXR renders the main viewport, in 2D and 3D, the root's FSR 1
+  or MetalFX spatial scaling renders as bilinear and its SMAA as FXAA: Godot
+  4.8 writes their output to the render target's own texture, not to the XR
+  image, so the views came out black or cropped, and FSR 1 takes no texture
+  array (the XR image in 2D too).
 - The plugin sets the root's 3D scale, scaling mode, mipmap bias and
   screen-space AA in the rendering server only; the root's properties keep
-  the game's values, which render again in 2D and when DisplayXR stops.
+  the game's values, which render again when DisplayXR stops.
   `get_display_info().render_3d` reports the values Godot renders with
   while they differ from the game's.
 - Plain 2D UI that Godot does not draw into the stereo views (a `CanvasLayer`

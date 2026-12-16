@@ -796,11 +796,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
-  come out black or cropped. While the views render in stereo the plugin
+  come out black or cropped. The XR image is a texture array in 2D too, which
+  FSR 1 does not take. While DisplayXR renders the main viewport the plugin
   renders with bilinear scaling and FXAA in their place (it logs this once,
   and `get_display_info().render_3d` shows it). The root viewport's
-  properties keep the game's settings, which render again in 2D and when
-  DisplayXR stops.
+  properties keep the game's settings, which render again when DisplayXR
+  stops.
 - A plain 2D `CanvasLayer` is not shown while 3D runs; put UI in the 3D
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
   flags them in the main scene, and the log lists the visible ones at the
