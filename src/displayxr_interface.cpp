@@ -755,24 +755,27 @@ void DisplayXRInterface::update_mode_switch() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
 	mode_switch_ticks_usec = now;
+	// Minimized: the window cannot draw. Tracked on every frame, also during a
+	// switch or while a request waits for the runtime (a request made while
+	// minimized waits until the window shows again), so that a restore is
+	// never missed.
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+	if (minimized) {
+		minimized_seen = true;
+	} else if (minimized_seen) {
+		minimized_seen = false;
+		restored_usec = now;
+	}
+	if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
+		restored_usec = 0;
+	}
 	if (!mode_switch.is_active() && mode_requested < 0 && is_session_running()) {
 		// Between switches the factor is the 3D in effect: 0 in 2D (one eye at
 		// the canvas centre, as the switch to 2D leaves it), and while the
 		// window is minimized (the runtime drops the lens and, unreported,
 		// restores it on the next frame shown), 1 in 3D, eased in; after a
-		// restore, once RESTORE_HOLD_USEC have passed. Minimized: the window
-		// cannot draw.
-		DisplayServer *ds = DisplayServer::get_singleton();
-		const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
-		if (minimized) {
-			minimized_seen = true;
-		} else if (minimized_seen) {
-			minimized_seen = false;
-			restored_usec = now;
-		}
-		if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
-			restored_usec = 0;
-		}
+		// restore, once RESTORE_HOLD_USEC have passed.
 		if (!is_display_3d() || minimized || restored_usec) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
