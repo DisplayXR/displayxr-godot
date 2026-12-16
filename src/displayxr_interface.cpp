@@ -41,6 +41,10 @@ const char *SETTING_MODE_SWITCH_SECONDS = "displayxr/rendering/mode_switch_secon
 const char *SETTING_KEEP_2D_SIZE = "displayxr/rendering/keep_2d_size";
 // The Unity plugin's and the DisplayXR test apps' ramp.
 constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
+// After a restore from minimize the views stay flat this long before the 3D
+// eases in: Windows plays its restore animation from a snapshot of the window
+// meanwhile, and an ease that ran then was over before the window showed.
+constexpr uint64_t RESTORE_HOLD_USEC = 300000;
 
 // Render target changes (window resize, 2D/3D switch) take effect once the
 // wanted size has been stable this many frames, so a window drag does not
@@ -404,6 +408,8 @@ void DisplayXRInterface::teardown() {
 	stopped_since_ms = -1;
 	mode_switch.reset();
 	mode_switch_ticks_usec = 0;
+	restored_usec = 0;
+	minimized_seen = false;
 	mode_requested = -1;
 	rig_tracker_name = StringName("head");
 	queued_display_mode = -1;
@@ -752,10 +758,21 @@ void DisplayXRInterface::update_mode_switch() {
 		// Between switches the factor is the 3D in effect: 0 in 2D (one eye at
 		// the canvas centre, as the switch to 2D leaves it), and while the
 		// window is minimized (the runtime drops the lens and, unreported,
-		// restores it on the next frame shown), 1 in 3D, eased in.
+		// restores it on the next frame shown), 1 in 3D, eased in; after a
+		// restore, once RESTORE_HOLD_USEC have passed. Minimized: the window
+		// cannot draw.
 		DisplayServer *ds = DisplayServer::get_singleton();
-		const bool minimized = ds && ds->window_get_mode() == DisplayServer::WINDOW_MODE_MINIMIZED;
-		if (!is_display_3d() || minimized) {
+		const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+		if (minimized) {
+			minimized_seen = true;
+		} else if (minimized_seen) {
+			minimized_seen = false;
+			restored_usec = now;
+		}
+		if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
+			restored_usec = 0;
+		}
+		if (!is_display_3d() || minimized || restored_usec) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}

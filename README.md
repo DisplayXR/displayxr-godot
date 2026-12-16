@@ -391,7 +391,7 @@ func _ready() -> void:
 | `is_session_running()` | `true` while the OpenXR session runs. |
 | `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |
-| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too. The answer arrives as a signal. Before the session runs, the request waits for it. |
+| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too; after a restore, once the window has shown for 0.3 s. A window covered by others (Show Desktop) gets its 3D back from the runtime with no event, so that one does not ease. The answer arrives as a signal. Before the session runs, the request waits for it. |
 | `is_mode_switching()` | `true` while a switch eases in or out. |
 | `mode_switch_seconds` | Property: how long the easing takes (0.18 s; 0 = at once). |
 | `get_display_info()` | Dictionary, see below. |
