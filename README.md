@@ -193,6 +193,12 @@ Both nodes have `auto_start` (default on). With it off, call `start()` on the
 node when you want DisplayXR to start. `stereo_object_picking` (default on)
 is described under [Mouse picking](#mouse-picking).
 
+`uninitialize()` on the interface stops DisplayXR at once: the game goes on
+in plain 2D with no easing. For a smooth stop, call
+`request_display_mode(false)` first, then `uninitialize()` (deferred) once
+`display_mode_changed` reports 2D. If `is_display_3d()` is already false, no
+signal comes: call `uninitialize()` directly.
+
 When DisplayXR is not running (in the editor, or after a fall back to 2D) the
 node is an ordinary camera with the same framing: `DisplayXRCamera` at its
 `vertical_fov`, `DisplayXRDisplay` as seen from the display's nominal viewer
