@@ -786,7 +786,10 @@ The app manifest settings are under [Exporting for the DisplayXR shell](#exporti
 ## Sample project
 
 `project/` is a small scene with objects in front of, at, and behind the
-convergence plane. Open it in Godot 4.8 and run it.
+convergence plane. Open it in Godot 4.8 and run it. `icon.png` (the project
+icon) and `icon_3d.png` (left and right views side by side) are pictures of
+the scene; a Windows export writes them as the app's icons for the DisplayXR
+shell.
 
 | Key | Action |
 |---|---|
