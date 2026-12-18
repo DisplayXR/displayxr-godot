@@ -9,7 +9,6 @@
 #include "displayxr_window_ui.h"
 #include "dxr_platform.h"
 #include "dxr_settings.h"
-#include "dxr_wayland.h"
 
 #ifdef DEBUG_ENABLED
 #include "displayxr_editor.h" // not in release builds (see SConstruct)
@@ -61,9 +60,6 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 			if (!editor && openxr_module_wanted()) {
 				// Linux: before Godot's OpenXR module loads the runtime.
 				dxr::load_system_libstdcxx();
-				// Wayland: before Godot creates its Vulkan instance and its
-				// window, so the 3D image can go into that window.
-				dxr::arm_wayland_window_capture();
 				memnew(DisplayXROpenXRExtension)->register_extension_wrapper();
 			}
 			break;

@@ -114,6 +114,11 @@ public:
 	void set_mode_switch_seconds(float p_seconds) { mode_switch.configure(p_seconds); }
 	float get_mode_switch_seconds() const { return mode_switch.get_seconds(); }
 	Dictionary get_display_info() const;
+	// The runtime presents into the game window, not into a window of its own.
+	bool shows_in_game_window() const;
+	// Puts the game's V-Sync back once the Wayland sub-surface no longer
+	// covers the game window, if the session's end left it for then.
+	void restore_vsync_if_uncovered();
 	bool is_eye_tracking() const { return active_views().is_tracking(); }
 	EyeTrackingMode get_eye_tracking_mode() const;
 	bool request_eye_tracking_mode(EyeTrackingMode p_mode);
@@ -290,6 +295,8 @@ private:
 	bool initialized = false;
 	bool openxr_module = false;
 	bool vsync_changed = false;
+	bool vsync_for_wayland_weave = false; // changed for the Wayland sub-surface
+	bool vsync_restore_deferred = false; // the session ended while the sub-surface covered the window
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED;
 	// When the runtime stopped the plugin's own session (ticks, ms), -1 while

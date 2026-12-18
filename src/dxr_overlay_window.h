@@ -71,6 +71,9 @@ public:
 	unsigned long get_x11_window() const { return (unsigned long)window; } // X11: a Window (XID)
 	void *get_ns_view() const { return (void *)window; } // macOS: an NSView*
 	bool is_wayland() const { return wl_surface_ != nullptr; }
+	// A child window or sub-surface exists: the runtime presents into the
+	// game window, not into a window of its own.
+	bool exists() const { return window != 0 || wl_surface_ != nullptr; }
 	void *get_wl_display() const { return wl_display_; } // Wayland: Godot's wl_display*
 	void *get_wl_surface() const { return wl_surface_; } // Wayland: the sub-surface's wl_surface*
 
@@ -83,6 +86,19 @@ public:
 	// Wayland: the refresh of the output the sub-surface is on, in mHz; 0 =
 	// not known yet.
 	uint32_t get_wayland_refresh() const;
+	// Wayland: takes the events on the sub-surface's own queue (every frame
+	// while a session runs, shown or not).
+	void dispatch_wayland();
+	// Wayland: hidden, and whether the runtime presented since the hide (its
+	// one-pixel viewport then shows); unmaps the hidden sub-surface when the
+	// runtime will not present again (a lost session), so its last frame goes.
+	bool is_wayland_hidden() const;
+	bool wayland_hide_landed() const;
+	void unmap_wayland();
+	// Wayland: the sub-surface's last frame may still cover the game window
+	// (shown, or hidden with neither the hide landed nor the sub-surface
+	// unmapped).
+	bool wayland_covers_window() const;
 
 private:
 	// Wayland (dxr_overlay_wayland.cpp).

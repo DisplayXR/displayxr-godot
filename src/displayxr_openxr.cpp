@@ -9,7 +9,10 @@
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/open_xrapi_extension.hpp>
+#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 
 #include <algorithm>
@@ -71,7 +74,15 @@ void DisplayXROpenXRExtension::interface_stopped() {
 
 void DisplayXROpenXRExtension::hide_overlay_now() {
 	overlay_hide_frames = 0;
+#if defined(__linux__) && !defined(__ANDROID__)
+	const bool wayland_shown = overlay.is_wayland() && !overlay.is_wayland_hidden();
+#endif
 	overlay.hide();
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (wayland_shown) {
+		watch_wayland_hide();
+	}
+#endif
 }
 
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
@@ -93,14 +104,42 @@ Dictionary DisplayXROpenXRExtension::_get_requested_extensions(uint64_t p_xr_ver
 	request[XR_DXR_WIN32_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #elif defined(__linux__) && !defined(__ANDROID__)
 	request[XR_DXR_XLIB_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
-	request[XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME] = as_handle(&ext_wayland_binding);
+	// Only for a game that is going to run on Wayland (dxr_wayland.h): an X11
+	// run's instance stays as it was.
+	if (dxr::wayland_window_capture_wanted()) {
+		request[XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME] = as_handle(&ext_wayland_binding);
+	}
 #elif defined(__APPLE__)
 	request[XR_DXR_COCOA_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #endif
 	return request;
 }
 
+void DisplayXROpenXRExtension::_on_instance_created(uint64_t p_instance) {
+#if defined(__linux__) && !defined(__ANDROID__)
+	// Godot's OpenXR module makes its instance before Godot makes its
+	// DisplayServer, with its Vulkan instance and its window: the window
+	// capture layer goes on now (dxr_wayland.h), after the runtime made its
+	// own Vulkan device inside xrCreateInstance.
+	wayland_binding_spec = 0;
+	if (!ext_wayland_binding) {
+		return;
+	}
+	PFN_xrGetInstanceProcAddr gipa = reinterpret_cast<PFN_xrGetInstanceProcAddr>(get_openxr_api()->get_instance_proc_addr("xrGetInstanceProcAddr"));
+	wayland_binding_spec = dxr::Session::extension_version(gipa, XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME);
+	if (wayland_binding_spec < WAYLAND_BINDING_MIN_SPEC) {
+		dxr::log_warn("Wayland: the runtime has ", XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME, " spec ", (int64_t)wayland_binding_spec,
+				", and the plugin needs spec ", (int64_t)WAYLAND_BINDING_MIN_SPEC, "; the runtime opens its own window.");
+		return;
+	}
+	dxr::arm_wayland_window_capture();
+#endif
+}
+
 void DisplayXROpenXRExtension::_on_instance_destroyed() {
+#if defined(__linux__) && !defined(__ANDROID__)
+	dxr::disarm_wayland_window_capture("the OpenXR instance is destroyed");
+#endif
 	openxr_interface.unref();
 	overlay.destroy();
 	session.shutdown();
@@ -113,11 +152,17 @@ void DisplayXROpenXRExtension::_on_instance_destroyed() {
 	ext_display_zones = false;
 #if defined(__linux__) && !defined(__ANDROID__)
 	ext_wayland_binding = false;
+	wayland_binding_spec = 0;
 	set_wayland_geometry = nullptr;
 #endif
 }
 
 uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void *p_next_pointer) {
+#if defined(__linux__) && !defined(__ANDROID__)
+	// The window capture layer goes off here at the latest (dxr_wayland.h),
+	// also when DisplayXR stays off below.
+	dxr::disarm_wayland_window_capture("the session is being created");
+#endif
 	if (!ext_display_info || !ext_view_rig) {
 		dxr::log_info("Godot's OpenXR runtime is not DisplayXR (no ", XR_DXR_VIEW_RIG_EXTENSION_NAME, "); DisplayXR stays off.");
 		return as_handle(p_next_pointer);
@@ -145,18 +190,17 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 
 #if defined(__linux__) && !defined(__ANDROID__)
 	// Under Wayland the game window comes from the window capture layer
-	// (dxr_wayland.h). The layer goes off here at the latest, so the
-	// runtime's own Vulkan instances never load it.
-	dxr::disarm_wayland_window_capture("the session is being created");
-	if (dxr::wayland_window_capture_armed()) {
-		if (!ext_wayland_binding) {
-			dxr::log_warn("Wayland: this runtime has no ", XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME, "; it opens its own window.");
-		} else if (overlay.create_in_wayland_window()) {
+	// (dxr_wayland.h), armed only with the binding at spec 2 or later.
+	if (dxr::wayland_window_capture_armed() && ext_wayland_binding && wayland_binding_spec >= WAYLAND_BINDING_MIN_SPEC) {
+		if (overlay.create_in_wayland_window()) {
 			// Shown once DisplayXRInterface runs on the session, as the
 			// child window is (below).
 			overlay.hide();
 			set_wayland_geometry = nullptr;
 			gipa((XrInstance)api->get_instance(), "xrSetWaylandSurfaceGeometryDXR", reinterpret_cast<PFN_xrVoidFunction *>(&set_wayland_geometry));
+			if (!set_wayland_geometry) {
+				dxr::log_warn("Wayland: the runtime has no xrSetWaylandSurfaceGeometryDXR; the 3D image does not follow the window's size.");
+			}
 			wayland_geometry_failed = false;
 			// The buffer size: the game window's in device pixels, so the
 			// weave is 1:1 with the panel. The refresh, when the compositor
@@ -171,6 +215,7 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 			wayland_geometry.height = height;
 			wayland_geometry.refreshMilliHertz = overlay.get_wayland_refresh();
 			wayland_refresh_sent = wayland_geometry.refreshMilliHertz;
+			wayland_log_quiet = 0; // said once it holds
 			wayland_binding = {};
 			wayland_binding.type = XR_TYPE_WAYLAND_SURFACE_BINDING_CREATE_INFO_DXR;
 			wayland_binding.next = &wayland_geometry;
@@ -228,6 +273,9 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 }
 
 void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
+#if defined(__linux__) && !defined(__ANDROID__)
+	session_serial++;
+#endif
 	if (session.get_instance() == XR_NULL_HANDLE) {
 		return;
 	}
@@ -269,7 +317,90 @@ void DisplayXROpenXRExtension::_on_session_destroyed() {
 	render_size = Size2i(0, 0);
 	// The game's own image shows again if Godot carries on without a session.
 	hide_overlay_now();
+#if defined(__linux__) && !defined(__ANDROID__)
+	schedule_wayland_weave_drop();
+#endif
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+void DisplayXROpenXRExtension::schedule_wayland_weave_drop() {
+	// The runtime may present into the Wayland sub-surface until Godot
+	// destroys the session, right after this hook; then nothing does, and its
+	// hide (one pixel, at the runtime's next present: dxr_overlay_wayland.cpp)
+	// may never land. The sub-surface goes after the next frame drawn, unless
+	// a new session took it over meanwhile. At start-up or exit (no
+	// RenderingServer), the next session or the instance's end destroys it.
+	if (!overlay.is_wayland() || !Engine::get_singleton()->has_singleton("RenderingServer")) {
+		return;
+	}
+	// The serial is a member, not a bound argument: a connection is matched
+	// without its bound arguments, so one pending stands for any session.
+	wayland_drop_serial = session_serial;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Callable drop = callable_mp(this, &DisplayXROpenXRExtension::drop_wayland_weave);
+	if (!rs->is_connected("frame_post_draw", drop)) {
+		rs->connect("frame_post_draw", drop, Object::CONNECT_ONE_SHOT);
+	}
+}
+
+void DisplayXROpenXRExtension::drop_wayland_weave() {
+	if (wayland_drop_serial == session_serial && session.get_session() == XR_NULL_HANDLE && overlay.is_wayland()) {
+		overlay.destroy();
+	}
+}
+
+void DisplayXROpenXRExtension::watch_wayland_hide() {
+	// The hide (one pixel) applies at the runtime's next present, which its
+	// frame callback reports (dxr_overlay_wayland.cpp). Until then the last
+	// frame still covers the game window, and Godot's V-Sync stays mailbox
+	// (DisplayXRInterface::set_vsync_for_session()). Checked once per main
+	// loop iteration, which runs whether Godot draws or not.
+	//
+	// Godot 4.8 keeps a lost session until the game exits. If its runtime
+	// neither presents nor runs a frame (_on_process() runs only after its
+	// xrWaitFrame succeeded) for WAYLAND_LOSS_UNMAP_USEC, it has stopped: the
+	// sub-surface is unmapped, so its last frame does not stay over the game.
+	// Not before: a covered or unmapped surface stalls a runtime that still
+	// presents.
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	if (!tree) {
+		return;
+	}
+	wayland_watch_since = Time::get_singleton()->get_ticks_usec();
+	wayland_watch_serial = session_serial;
+	wayland_watching = true;
+	const Callable check = callable_mp(this, &DisplayXROpenXRExtension::check_wayland_hide);
+	if (!tree->is_connected("process_frame", check)) {
+		tree->connect("process_frame", check);
+	}
+}
+
+void DisplayXROpenXRExtension::check_wayland_hide() {
+	overlay.dispatch_wayland();
+	const uint64_t now = Time::get_singleton()->get_ticks_usec();
+	// Shown again, or gone (a new session, the drop).
+	bool done = wayland_watch_serial != session_serial || !overlay.is_wayland_hidden() || !overlay.wayland_covers_window();
+	if (!done && session.is_lost()) {
+		if (DisplayServer::get_singleton()->window_get_mode(0) == DisplayServer::WINDOW_MODE_MINIMIZED) {
+			// No frame callbacks then. (Godot knows of a minimize only when
+			// the game minimized itself: xdg-shell does not tell.)
+			wayland_watch_since = now;
+		} else if (now - wayland_watch_since >= WAYLAND_LOSS_UNMAP_USEC) {
+			overlay.unmap_wayland();
+			done = true;
+		}
+	}
+	if (done) {
+		wayland_watching = false;
+		if (SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop())) {
+			tree->disconnect("process_frame", callable_mp(this, &DisplayXROpenXRExtension::check_wayland_hide));
+		}
+		if (DisplayXRInterface *xr = DisplayXRInterface::get_singleton()) {
+			xr->restore_vsync_if_uncovered();
+		}
+	}
+}
+#endif
 
 void DisplayXROpenXRExtension::start_window_layers() {
 	// Window-space layers come with the window binding extension. Godot takes
@@ -431,9 +562,15 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 }
 
 void DisplayXROpenXRExtension::_on_process() {
+#if defined(__linux__) && !defined(__ANDROID__)
+	overlay.dispatch_wayland();
+	if (wayland_watching) {
+		wayland_watch_since = Time::get_singleton()->get_ticks_usec(); // the runtime still runs frames
+	}
+#endif
 	// After xrWaitFrame: the predicted display time is this frame's.
 	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
-		overlay.hide();
+		hide_overlay_now();
 	}
 	if (!is_active()) {
 		frame_views.clear();
@@ -511,6 +648,12 @@ void DisplayXROpenXRExtension::update_wayland_geometry() {
 	// under Wayland, and keeps 60 Hz without it. 0 (not known) is not sent.
 	const uint32_t refresh = overlay.get_wayland_refresh();
 	if (!resized && (refresh == 0 || refresh == wayland_refresh_sent)) {
+		if (wayland_log_quiet >= 0 && ++wayland_log_quiet >= WAYLAND_LOG_QUIET_FRAMES) {
+			wayland_log_quiet = -1;
+			overlay.get_wayland_size(width, height);
+			dxr::log_info("Wayland: the runtime presents at ", (int64_t)width, "x", (int64_t)height, " px",
+					wayland_refresh_sent ? ", " : "", wayland_refresh_sent ? String::num(wayland_refresh_sent / 1000.0, 3) + " Hz" : String(), ".");
+		}
 		return;
 	}
 	if (!resized) {
@@ -525,11 +668,10 @@ void DisplayXROpenXRExtension::update_wayland_geometry() {
 		dxr::log_warn("Wayland: the runtime did not take the game window's size (", (int64_t)result, "); the 3D image may not fit the window.");
 		return;
 	}
-	dxr::log_info("Wayland: the runtime presents at ", (int64_t)width, "x", (int64_t)height, " px",
-			refresh ? ", " : "", refresh ? String::num(refresh / 1000.0, 3) + " Hz" : String(), ".");
 	if (refresh) {
 		wayland_refresh_sent = refresh;
 	}
+	wayland_log_quiet = 0;
 }
 #endif
 

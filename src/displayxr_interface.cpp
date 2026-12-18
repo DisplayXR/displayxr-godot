@@ -332,15 +332,49 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 	if (!ds) {
 		return;
 	}
-	if (p_running && !vsync_changed && get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
+	// Under Wayland the runtime's sub-surface covers the game window's own
+	// surface, and a compositor sends a covered surface no frame callbacks
+	// (Mutter). Godot's present waits for them in FIFO mode (V-Sync on, or
+	// off where the compositor offers no tearing and Godot falls back to it),
+	// and its emulated V-Sync for a second: mailbox never waits for one.
+	const DisplayXROpenXRExtension *ext = openxr_module ? DisplayXROpenXRExtension::get_singleton() : nullptr;
+	const bool wayland_weave = ext && ext->shows_in_wayland_window();
+	const DisplayServer::VSyncMode session_mode = wayland_weave ? DisplayServer::VSYNC_MAILBOX : DisplayServer::VSYNC_DISABLED;
+	if (p_running) {
+		vsync_restore_deferred = false; // running again: the session's mode stays
+	}
+	if (p_running && !vsync_changed && (wayland_weave || get_setting_bool(SETTING_DISABLE_VSYNC, true))) {
 		previous_vsync = ds->window_get_vsync_mode(0);
-		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
-			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
+		if (previous_vsync != session_mode) {
+			ds->window_set_vsync_mode(session_mode, 0);
 			vsync_changed = true;
+			vsync_for_wayland_weave = wayland_weave;
+			if (wayland_weave) {
+				dxr::log_info("Wayland: V-Sync is mailbox while the session runs (the 3D image covers the game window's own surface).");
+			}
 		}
 	} else if (!p_running && vsync_changed) {
+#if defined(__linux__) && !defined(__ANDROID__)
+		// The game's own mode can wait for frame callbacks: not while the
+		// sub-surface's last frame still covers the window. The wrapper calls
+		// restore_vsync_if_uncovered() once it does not.
+		const DisplayXROpenXRExtension *wrapper = DisplayXROpenXRExtension::get_singleton();
+		if (vsync_for_wayland_weave && wrapper && wrapper->wayland_covers_window()) {
+			vsync_restore_deferred = true;
+			return;
+		}
+#endif
 		ds->window_set_vsync_mode(previous_vsync, 0);
 		vsync_changed = false;
+		vsync_for_wayland_weave = false;
+		vsync_restore_deferred = false;
+	}
+}
+
+void DisplayXRInterface::restore_vsync_if_uncovered() {
+	if (vsync_restore_deferred) {
+		vsync_restore_deferred = false;
+		set_vsync_for_session(false);
 	}
 }
 
@@ -502,6 +536,12 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	// Super+Shift+an arrow key moves a window to the next monitor, fullscreen
 	// or not). Fullscreen, the 3D image covers the panel 1:1.
 	if (ds->get_name() != "X11") {
+		// Only when the 3D image is in the game window: else the runtime's own
+		// window shows it, and the game window stays as it is.
+		const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+		if (!ext || !ext->shows_in_wayland_window()) {
+			return;
+		}
 		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display (in GNOME: Super+Shift+an arrow key).");
 		if (get_setting_bool(SETTING_FULLSCREEN, true)) {
 			const DisplayServer::WindowMode mode = ds->window_get_mode(0);
@@ -1315,12 +1355,21 @@ bool DisplayXRInterface::request_display_mode(bool p_3d) {
 	return sent;
 }
 
+bool DisplayXRInterface::shows_in_game_window() const {
+	if (openxr_module) {
+		const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+		return ext && ext->shows_in_game_window();
+	}
+	return overlay.exists();
+}
+
 Dictionary DisplayXRInterface::get_display_info() const {
 	const dxr::Session &s = active_session();
 	const Size2i size = active_render_size();
 	// Rebuilt only when something it reports changed.
 	const uint64_t key = ((uint64_t)s.get_info_generation() << 32) ^ ((uint64_t)(uint32_t)size.x << 16) ^ (uint64_t)(uint32_t)size.y ^
-			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
+			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0) ^
+			(shows_in_game_window() ? 1ull << 59 : 0);
 	// A copy: a Dictionary is shared, and a script's changes must not reach
 	// the cache.
 	if (key == display_info_key && root_3d_generation == display_info_root_3d && !display_info_cache.is_empty()) {
@@ -1371,6 +1420,7 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["render_size"] = size;
 	info["view_count"] = (int64_t)active_view_count();
 	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
+	info["window"] = shows_in_game_window() ? "game" : "runtime";
 	if (root_3d_overridden) {
 		Dictionary render_3d;
 		render_3d["scaling_3d_scale"] = root_3d_pushed.scale;

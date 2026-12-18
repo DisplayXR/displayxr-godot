@@ -56,6 +56,7 @@ public:
 
 	// OpenXRExtensionWrapper.
 	Dictionary _get_requested_extensions(uint64_t p_xr_version) override;
+	void _on_instance_created(uint64_t p_instance) override;
 	void _on_instance_destroyed() override;
 	uint64_t _set_session_create_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_session_created(uint64_t p_session) override;
@@ -100,6 +101,14 @@ public:
 	const dxr::FrameViews &get_views() const { return frame_views; }
 	void set_rig(const dxr::RigParams &p_rig) { rig = p_rig; }
 	Size2i get_render_size() const { return render_size; }
+	// The runtime presents into the game window (a child window or, under
+	// Wayland, a sub-surface), not into a window of its own.
+	bool shows_in_game_window() const { return overlay.exists(); }
+	bool shows_in_wayland_window() const { return overlay.is_wayland(); }
+#if defined(__linux__) && !defined(__ANDROID__)
+	// The Wayland sub-surface's last frame may still cover the game window.
+	bool wayland_covers_window() const { return overlay.wayland_covers_window(); }
+#endif
 	// Events since the last call (the interface turns them into signals).
 	void take_events(std::vector<dxr::SessionEvent> &r_events);
 
@@ -143,7 +152,28 @@ private:
 #elif defined(__linux__) && !defined(__ANDROID__)
 	XrXlibWindowBindingCreateInfoDXR window_binding = {};
 	// Under Wayland: the game window's sub-surface (dxr_overlay_wayland.cpp).
+	// Spec 2 chains the surface's size, which the weave needs to be 1:1.
+	static constexpr uint32_t WAYLAND_BINDING_MIN_SPEC = 2;
 	bool ext_wayland_binding = false;
+	uint32_t wayland_binding_spec = 0;
+	uint64_t session_serial = 0; // counts the sessions created
+	uint64_t wayland_drop_serial = 0; // the session the sub-surface goes after
+	void schedule_wayland_weave_drop();
+	void drop_wayland_weave();
+	// After a hide of the shown sub-surface: watched until it no longer
+	// covers the game window. After a loss, the time the runtime gets to
+	// present its one pixel, since the hide or its last frame, before it is
+	// unmapped.
+	static constexpr uint64_t WAYLAND_LOSS_UNMAP_USEC = 1000000;
+	uint64_t wayland_watch_since = 0; // Time ticks, usec
+	uint64_t wayland_watch_serial = 0;
+	bool wayland_watching = false;
+	void watch_wayland_hide();
+	void check_wayland_hide();
+	// "the runtime presents at" is said once the size has held a while (not
+	// every frame of a resize).
+	static constexpr int WAYLAND_LOG_QUIET_FRAMES = 30;
+	int wayland_log_quiet = -1; // frames since the last change; -1 = said
 	XrWaylandSurfaceBindingCreateInfoDXR wayland_binding = {};
 	XrWaylandSurfaceGeometryDXR wayland_geometry = {};
 	PFN_xrSetWaylandSurfaceGeometryDXR set_wayland_geometry = nullptr;

@@ -33,6 +33,7 @@
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 namespace {
@@ -80,7 +81,7 @@ struct VkLayerInstanceCreateInfo {
 	int32_t function; // VkLayerFunction
 	union {
 		VkLayerInstanceLink *pLayerInfo;
-		void *other; // the union's other members, all pointer-sized or smaller
+		void *other; // the union's other members (never read here)
 	} u;
 };
 
@@ -181,9 +182,37 @@ struct LayerDevice {
 	PFN_vkCreateSwapchainKHR create_swapchain = nullptr;
 };
 
+// Grow as needed (an instance or device the layer could not track would get
+// no functions). Never freed: a Vulkan call can come after the library's
+// static destructors at exit.
 std::mutex layer_mutex;
-LayerInstance instances[8];
-LayerDevice devices[8];
+std::vector<LayerInstance> &instances = *new std::vector<LayerInstance>();
+std::vector<LayerDevice> &devices = *new std::vector<LayerDevice>();
+
+template <typename T>
+void add_entry(std::vector<T> &r_table, const T &p_entry) {
+	for (T &e : r_table) {
+		if (!e.key) {
+			e = p_entry;
+			return;
+		}
+	}
+	r_table.push_back(p_entry);
+}
+
+// Takes the entry out of the table before the object goes: a new object can
+// get the same dispatch key as soon as the next layer has destroyed it.
+template <typename T>
+bool take_entry(std::vector<T> &r_table, void *p_key, T &r_entry) {
+	for (T &e : r_table) {
+		if (e.key == p_key) {
+			r_entry = e;
+			e = T();
+			return true;
+		}
+	}
+	return false;
+}
 
 bool instance_for(const void *p_dispatchable, LayerInstance &r_instance) {
 	std::lock_guard<std::mutex> lock(layer_mutex);
@@ -235,13 +264,7 @@ VkResult layer_CreateInstance(const VkBaseHeader *p_info, const VkAllocationCall
 	entry.create_wayland_surface = (PFN_vkCreateWaylandSurfaceKHR)next_gipa(*r_instance, "vkCreateWaylandSurfaceKHR");
 	entry.destroy_surface = (PFN_vkDestroySurfaceKHR)next_gipa(*r_instance, "vkDestroySurfaceKHR");
 	std::lock_guard<std::mutex> lock(layer_mutex);
-	for (LayerInstance &i : instances) {
-		if (!i.key) {
-			i = entry;
-			return result;
-		}
-	}
-	fprintf(stderr, "DisplayXR: the window capture layer's instance table is full; an instance passes untracked.\n");
+	add_entry(instances, entry);
 	return result;
 }
 
@@ -249,16 +272,14 @@ void layer_DestroyInstance(VkInstance p_instance, const VkAllocationCallbacks *p
 	if (!p_instance) {
 		return;
 	}
-	void *key = dispatch_key(p_instance); // before the instance goes
 	LayerInstance entry;
-	if (instance_for(p_instance, entry) && entry.destroy_instance) {
-		entry.destroy_instance(p_instance, p_alloc);
+	bool found = false;
+	{
+		std::lock_guard<std::mutex> lock(layer_mutex);
+		found = take_entry(instances, dispatch_key(p_instance), entry);
 	}
-	std::lock_guard<std::mutex> lock(layer_mutex);
-	for (LayerInstance &i : instances) {
-		if (i.key == key) {
-			i = LayerInstance();
-		}
+	if (found && entry.destroy_instance) {
+		entry.destroy_instance(p_instance, p_alloc);
 	}
 }
 
@@ -289,13 +310,7 @@ VkResult layer_CreateDevice(VkPhysicalDevice p_physical_device, const VkBaseHead
 	entry.destroy_device = (PFN_vkDestroyDevice)next_gdpa(*r_device, "vkDestroyDevice");
 	entry.create_swapchain = (PFN_vkCreateSwapchainKHR)next_gdpa(*r_device, "vkCreateSwapchainKHR");
 	std::lock_guard<std::mutex> lock(layer_mutex);
-	for (LayerDevice &d : devices) {
-		if (!d.key) {
-			d = entry;
-			return result;
-		}
-	}
-	fprintf(stderr, "DisplayXR: the window capture layer's device table is full; a device passes untracked.\n");
+	add_entry(devices, entry);
 	return result;
 }
 
@@ -303,16 +318,14 @@ void layer_DestroyDevice(VkDevice p_device, const VkAllocationCallbacks *p_alloc
 	if (!p_device) {
 		return;
 	}
-	void *key = dispatch_key(p_device);
 	LayerDevice entry;
-	if (device_for(p_device, entry) && entry.destroy_device) {
-		entry.destroy_device(p_device, p_alloc);
+	bool found = false;
+	{
+		std::lock_guard<std::mutex> lock(layer_mutex);
+		found = take_entry(devices, dispatch_key(p_device), entry);
 	}
-	std::lock_guard<std::mutex> lock(layer_mutex);
-	for (LayerDevice &d : devices) {
-		if (d.key == key) {
-			d = LayerDevice();
-		}
+	if (found && entry.destroy_device) {
+		entry.destroy_device(p_device, p_alloc);
 	}
 }
 
@@ -386,11 +399,16 @@ PFN_vkVoidFunction layer_GetDeviceProcAddr(VkDevice p_device, const char *p_name
 	if (!std::strcmp(p_name, "vkDestroyDevice")) {
 		return (PFN_vkVoidFunction)layer_DestroyDevice;
 	}
-	if (!std::strcmp(p_name, "vkCreateSwapchainKHR")) {
-		return (PFN_vkVoidFunction)layer_CreateSwapchainKHR;
-	}
 	LayerDevice entry;
-	return p_device && device_for(p_device, entry) ? entry.next_gdpa(p_device, p_name) : nullptr;
+	if (!p_device || !device_for(p_device, entry)) {
+		return nullptr;
+	}
+	// A device without VK_KHR_swapchain gets no swapchain hook (NULL, as the
+	// next in the chain answers).
+	if (!std::strcmp(p_name, "vkCreateSwapchainKHR")) {
+		return entry.create_swapchain ? (PFN_vkVoidFunction)layer_CreateSwapchainKHR : nullptr;
+	}
+	return entry.next_gdpa(p_device, p_name);
 }
 
 PFN_vkVoidFunction layer_GetInstanceProcAddr(VkInstance p_instance, const char *p_name) {
@@ -412,21 +430,28 @@ PFN_vkVoidFunction layer_GetInstanceProcAddr(VkInstance p_instance, const char *
 	if (!std::strcmp(p_name, "vkDestroyDevice")) {
 		return (PFN_vkVoidFunction)layer_DestroyDevice;
 	}
-	if (!std::strcmp(p_name, "vkCreateSwapchainKHR")) {
-		return (PFN_vkVoidFunction)layer_CreateSwapchainKHR;
-	}
-	if (!std::strcmp(p_name, "vkCreateWaylandSurfaceKHR")) {
-		return (PFN_vkVoidFunction)layer_CreateWaylandSurfaceKHR;
-	}
-	if (!std::strcmp(p_name, "vkDestroySurfaceKHR")) {
-		return (PFN_vkVoidFunction)layer_DestroySurfaceKHR;
-	}
 	if (!p_instance) {
 		return nullptr;
 	}
-	// Everything else goes straight to the next in the chain.
 	LayerInstance entry;
-	return instance_for(p_instance, entry) ? entry.next_gipa(p_instance, p_name) : nullptr;
+	if (!instance_for(p_instance, entry)) {
+		return nullptr;
+	}
+	// The WSI hooks only where the instance has the function (NULL otherwise,
+	// as the next in the chain answers).
+	if (!std::strcmp(p_name, "vkCreateWaylandSurfaceKHR")) {
+		return entry.create_wayland_surface ? (PFN_vkVoidFunction)layer_CreateWaylandSurfaceKHR : nullptr;
+	}
+	if (!std::strcmp(p_name, "vkDestroySurfaceKHR")) {
+		return entry.destroy_surface ? (PFN_vkVoidFunction)layer_DestroySurfaceKHR : nullptr;
+	}
+	if (!std::strcmp(p_name, "vkCreateSwapchainKHR")) {
+		// Device-level, also asked through the instance: hooked when the
+		// driver below has it.
+		return entry.next_gipa(p_instance, p_name) ? (PFN_vkVoidFunction)layer_CreateSwapchainKHR : nullptr;
+	}
+	// Everything else goes straight to the next in the chain.
+	return entry.next_gipa(p_instance, p_name);
 }
 
 /*
@@ -438,14 +463,48 @@ std::mutex arm_mutex;
 bool armed = false; // the environment points the loader at the layer now
 std::string manifest_dir;
 std::string manifest_path;
-bool had_layer_path = false;
-bool had_instance_layers = false;
-std::string previous_layer_path;
-std::string previous_instance_layers;
+
+// One environment variable the plugin set, and what to put back.
+struct SavedVariable {
+	const char *name = nullptr;
+	bool set = false; // set by the plugin while armed
+	bool had = false; // was set before
+	std::string previous;
+	std::string ours; // the value the plugin set
+};
+SavedVariable saved_layer_path;
+SavedVariable saved_instance_layers;
+
+void set_variable(SavedVariable &r_saved, const char *p_name, const std::string &p_value) {
+	const char *previous = std::getenv(p_name);
+	r_saved.name = p_name;
+	r_saved.had = previous != nullptr;
+	r_saved.previous = previous ? previous : "";
+	r_saved.ours = p_value;
+	r_saved.set = setenv(p_name, p_value.c_str(), 1) == 0;
+}
+
+// Put back only if nobody changed it meanwhile.
+void restore_variable(SavedVariable &r_saved) {
+	if (!r_saved.set) {
+		return;
+	}
+	r_saved.set = false;
+	const char *now = std::getenv(r_saved.name);
+	if (!now || r_saved.ours != now) {
+		return;
+	}
+	if (r_saved.had) {
+		setenv(r_saved.name, r_saved.previous.c_str(), 1);
+	} else {
+		unsetenv(r_saved.name);
+	}
+}
 
 // The loader's own explicit-layer folders. VK_LAYER_PATH replaces them, so
-// they follow ours: a layer the game or its user enables (validation) is
-// still found while the capture is armed.
+// on a loader without VK_ADD_LAYER_PATH they follow ours: a layer the runtime
+// or the user enables (the runtime's queue lock, validation) is still found
+// while the capture is armed. The loader's order (loader.c).
 std::string default_explicit_layer_dirs() {
 	const char *home = std::getenv("HOME");
 	std::string out;
@@ -486,25 +545,54 @@ std::string default_explicit_layer_dirs() {
 	return out;
 }
 
-// Godot picks its display driver after the CORE level: the same choice, made
-// early. Godot's "default" tries X11 first and Wayland only when X11 fails.
-bool godot_will_run_on_wayland() {
-	if (dxr::command_line_has("--headless")) {
-		return false;
+// The Vulkan loader's version (vkEnumerateInstanceVersion answers the
+// loader's own, patch included), 0 if unknown. libvulkan stays loaded:
+// Godot loads it next anyway.
+uint32_t vulkan_loader_version() {
+	void *lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+	if (!lib) {
+		return 0;
 	}
-	const std::string argument = dxr::command_line_value("--display-driver");
-	if (!argument.empty()) {
-		return argument == "wayland";
+	using PFN_vkEnumerateInstanceVersion = VkResult (*)(uint32_t *);
+	const PFN_vkEnumerateInstanceVersion enumerate_version = (PFN_vkEnumerateInstanceVersion)dlsym(lib, "vkEnumerateInstanceVersion");
+	uint32_t version = 0;
+	if (!enumerate_version || enumerate_version(&version) != VK_SUCCESS) {
+		return 0;
 	}
-	godot::String setting = "default";
-	godot::ProjectSettings *ps = godot::ProjectSettings::get_singleton();
-	if (ps) {
-		setting = ps->get_setting_with_override("display/display_server/driver");
+	return version;
+}
+
+// VK_ADD_LAYER_PATH came with loader 1.3.207 (Ubuntu 22.04 has 1.3.204).
+bool loader_has_add_layer_path(uint32_t p_version) {
+	const uint32_t major = (p_version >> 22) & 0x7f;
+	const uint32_t minor = (p_version >> 12) & 0x3ff;
+	const uint32_t patch = p_version & 0xfff;
+	return major > 1 || (major == 1 && (minor > 3 || (minor == 3 && patch >= 207)));
+}
+
+// A project setting, or p_default when the project does not set it (no
+// warning, unlike get_setting_with_override on a setting not defined yet).
+godot::String project_string(godot::ProjectSettings *p_ps, const char *p_name, const godot::String &p_default) {
+	if (!p_ps || !p_ps->has_setting(p_name)) {
+		return p_default;
 	}
-	if (setting == "wayland") {
+	const godot::Variant value = p_ps->get_setting(p_name);
+	if (value.get_type() != godot::Variant::STRING && value.get_type() != godot::Variant::STRING_NAME) {
+		return p_default;
+	}
+	const godot::String text = value;
+	return text.is_empty() ? p_default : text;
+}
+
+// Under the driver Godot picks: "default", and a name Godot does not know,
+// take its first driver, X11, and fall back to Wayland when X11 fails (no X
+// display). So in a desktop session that has both, a game runs on XWayland
+// unless told otherwise.
+bool driver_runs_on_wayland(const godot::String &p_driver) {
+	if (p_driver == "wayland") {
 		return true;
 	}
-	if (setting != "default" && !setting.is_empty()) {
+	if (p_driver == "x11" || p_driver == "headless") {
 		return false;
 	}
 	const char *x_display = std::getenv("DISPLAY");
@@ -512,12 +600,30 @@ bool godot_will_run_on_wayland() {
 	return (!x_display || !*x_display) && wayland_display && *wayland_display;
 }
 
-void restore_variable(const char *p_name, bool p_had, const std::string &p_value) {
-	if (p_had) {
-		setenv(p_name, p_value.c_str(), 1);
-	} else {
-		unsetenv(p_name);
+// Godot picks its display driver after the OpenXR module starts: the same
+// choice, made early.
+bool godot_will_run_on_wayland() {
+	if (dxr::command_line_has("--headless")) {
+		return false;
 	}
+	const std::string argument = dxr::command_line_value("--display-driver");
+	if (!argument.empty()) {
+		return driver_runs_on_wayland(godot::String::utf8(argument.c_str()));
+	}
+	// As Godot reads it (with every feature override) once Godot has defined
+	// it, before the OpenXR module starts; else the project's own values.
+	godot::ProjectSettings *ps = godot::ProjectSettings::get_singleton();
+	godot::String setting = "default";
+	if (ps && ps->has_setting("display/display_server/driver")) {
+		const godot::Variant value = ps->get_setting_with_override("display/display_server/driver");
+		if (value.get_type() == godot::Variant::STRING || value.get_type() == godot::Variant::STRING_NAME) {
+			const godot::String text = value;
+			setting = text.is_empty() ? godot::String("default") : text;
+		}
+	} else {
+		setting = project_string(ps, "display/display_server/driver.linuxbsd", project_string(ps, "display/display_server/driver", "default"));
+	}
+	return driver_runs_on_wayland(setting);
 }
 
 void disarm_at_exit() {
@@ -542,19 +648,35 @@ extern "C" __attribute__((visibility("default"))) VkResult dxr_godot_vkNegotiate
 
 namespace dxr {
 
+bool wayland_window_capture_wanted() {
+	if (!godot_will_run_on_wayland()) {
+		return false;
+	}
+	static bool said = false;
+	const char *off = std::getenv("DXR_GODOT_NO_WAYLAND_WEAVE");
+	if (off && *off && std::string(off) != "0") {
+		if (!said) {
+			said = true;
+			log_info("Wayland: DXR_GODOT_NO_WAYLAND_WEAVE is set; the runtime opens its own window.");
+		}
+		return false;
+	}
+	// In the editor's Game tab Godot nests the game's window in the editor's
+	// (its Wayland embedder): the runtime cannot tell where it is on the
+	// panel there.
+	if (!command_line_value("--wid").empty()) {
+		if (!said) {
+			said = true;
+			log_info("Wayland: the game runs inside the editor's Game tab; the runtime opens its own window.");
+		}
+		return false;
+	}
+	return true;
+}
+
 void arm_wayland_window_capture() {
 	std::lock_guard<std::mutex> lock(arm_mutex);
 	if (installed) {
-		return;
-	}
-	const char *off = std::getenv("DXR_GODOT_NO_WAYLAND_WEAVE");
-	if (off && *off && std::string(off) != "0") {
-		if (godot_will_run_on_wayland()) {
-			log_info("Wayland: DXR_GODOT_NO_WAYLAND_WEAVE is set; the runtime opens its own window.");
-		}
-		return;
-	}
-	if (!godot_will_run_on_wayland()) {
 		return;
 	}
 	Dl_info self = {};
@@ -600,23 +722,39 @@ void arm_wayland_window_capture() {
 			"  }\n"
 			"}\n",
 			library.c_str());
-	fclose(file);
+	if (fclose(file) != 0) {
+		unlink(manifest_path.c_str());
+		rmdir(manifest_dir.c_str());
+		log_warn("Wayland: could not write the window capture layer's manifest; the runtime opens its own window.");
+		return;
+	}
 
-	const char *layer_path = std::getenv("VK_LAYER_PATH");
-	const char *instance_layers = std::getenv("VK_INSTANCE_LAYERS");
-	had_layer_path = layer_path != nullptr;
-	had_instance_layers = instance_layers != nullptr;
-	previous_layer_path = layer_path ? layer_path : "";
-	previous_instance_layers = instance_layers ? instance_layers : "";
-	const std::string path = manifest_dir + ":" + (layer_path && *layer_path ? std::string(layer_path) : default_explicit_layer_dirs());
-	const std::string layers = std::string(DXR_CAPTURE_LAYER_NAME) + (instance_layers && *instance_layers ? ":" + std::string(instance_layers) : std::string());
-	setenv("VK_LAYER_PATH", path.c_str(), 1);
-	setenv("VK_INSTANCE_LAYERS", layers.c_str(), 1);
+	// The folder: added to the loader's own where it can (VK_ADD_LAYER_PATH),
+	// else VK_LAYER_PATH with the loader's folders after it. A VK_LAYER_PATH
+	// already set (even empty) makes the loader search only it, and ignore
+	// VK_ADD_LAYER_PATH: the folder goes in front of it.
+	const bool add_path = std::getenv("VK_LAYER_PATH") == nullptr && loader_has_add_layer_path(vulkan_loader_version());
+	const char *path_variable = add_path ? "VK_ADD_LAYER_PATH" : "VK_LAYER_PATH";
+	const char *previous_path = std::getenv(path_variable);
+	std::string path = manifest_dir;
+	if (previous_path && *previous_path) {
+		path += ":" + std::string(previous_path);
+	} else if (!add_path) {
+		path += ":" + default_explicit_layer_dirs();
+	}
+	const char *previous_layers = std::getenv("VK_INSTANCE_LAYERS");
+	const std::string layers = std::string(DXR_CAPTURE_LAYER_NAME) + (previous_layers && *previous_layers ? ":" + std::string(previous_layers) : std::string());
+	// The runtime's threads already run (it was loaded with xrCreateInstance).
+	// With glibc before 2.41, adding a variable can move the environment's
+	// array while another thread reads it with getenv(): a short window at
+	// start-up, and on disarm, which the Unity plugin shares.
+	set_variable(saved_layer_path, path_variable, path);
+	set_variable(saved_instance_layers, "VK_INSTANCE_LAYERS", layers);
 	armed = true;
 	installed = true;
 	// A game that ends before it makes a window leaves nothing behind.
 	atexit(disarm_at_exit);
-	log_info("Wayland: looking for the game window through a Vulkan layer, so the 3D image goes into it.");
+	log_info("Wayland: looking for the game window through a Vulkan layer (", path_variable, "), so the 3D image goes into it.");
 }
 
 void disarm_wayland_window_capture(const char *p_why) {
@@ -625,12 +763,12 @@ void disarm_wayland_window_capture(const char *p_why) {
 		return;
 	}
 	armed = false;
-	restore_variable("VK_LAYER_PATH", had_layer_path, previous_layer_path);
-	restore_variable("VK_INSTANCE_LAYERS", had_instance_layers, previous_instance_layers);
+	restore_variable(saved_layer_path);
+	restore_variable(saved_instance_layers);
 	unlink(manifest_path.c_str());
 	rmdir(manifest_dir.c_str());
-	// Not through Godot's print: this can run on Godot's rendering setup or
-	// at exit.
+	// Not through Godot's print: this can run inside Godot's window surface
+	// creation or at exit.
 	fprintf(stderr, "DisplayXR: the window capture layer is off (%s).\n", p_why ? p_why : "");
 }
 
@@ -657,6 +795,9 @@ void wayland_game_window_size(uint32_t &r_width, uint32_t &r_height) {
 
 namespace dxr {
 
+bool wayland_window_capture_wanted() {
+	return false;
+}
 void arm_wayland_window_capture() {}
 void disarm_wayland_window_capture(const char *) {}
 bool wayland_window_capture_armed() {

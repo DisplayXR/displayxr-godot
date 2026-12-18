@@ -211,7 +211,7 @@ func _process(_delta: float) -> void:
 	var is_3d: bool = xr.is_display_3d()
 	var views: int = info.get("view_count", 0)
 	var path: String = info.get("path", "")
-	print("SMOKE: frame ", frame, " (", path, "): ", "3D" if is_3d else "2D", ", render ", info.get("render_size"), ", ", views, " view(s)")
+	print("SMOKE: frame ", frame, " (", path, "): ", "3D" if is_3d else "2D", ", render ", info.get("render_size"), ", ", views, " view(s), in the ", info.get("window", "?"), " window")
 	# On Godot's OpenXR module Godot always renders both views; the runtime
 	# shows view 0 in 2D. The plugin's own D3D12 path renders one view in 2D.
 	var expected_views := 2 if (is_3d or path == "openxr_module") else 1
