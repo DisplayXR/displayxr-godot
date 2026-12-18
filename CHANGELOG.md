@@ -49,9 +49,10 @@ First version.
 - Own session: on a machine with several GPUs the runtime is pointed at
   Godot's GPU (`DXR_D3D_FORCE_GPU`, unless set; it overrides the Dashboard's
   Target GPU); if it still picks another one, 3D does not start. A session
-  that stays stopped falls back to 2D after 3 seconds, until the rig's
-  `start()` is called again; a loss reported by a frame call ends the session like a loss
-  event. Godot's separate render thread mode (also `--render-thread`) is
+  that stays stopped falls back to 2D after 3 seconds; a loss reported by a
+  frame call ends the session like a loss event. After either, the rig that
+  was current starts DisplayXR again when the window gets the focus back
+  (`restart_on_focus`, on by default), or when its `start()` is called. Godot's separate render thread mode (also `--render-thread`) is
   refused. The window is moved again when the display's position arrives
   late, and found on the right monitor on mixed-DPI desktops.
 - Hands and controllers on the plugin's own session: `XR_EXT_hand_tracking`

@@ -267,7 +267,7 @@
 		</signal>
 		<signal name="session_lost">
 			<description>
-				Emitted when the session is lost. DisplayXR stops at the end of the frame and the game continues in 2D; the rig nodes render as ordinary cameras.
+				Emitted when the session is lost. DisplayXR stops at the end of the frame and the game continues in 2D; the rig nodes render as ordinary cameras. On the plugin's own session the rig node that was current starts DisplayXR again when the game window gets the focus back ([member DisplayXRRig.restart_on_focus]).
 			</description>
 		</signal>
 		<signal name="session_started">
@@ -277,7 +277,7 @@
 		</signal>
 		<signal name="session_stopped">
 			<description>
-				Emitted when the runtime stops the session. The runtime usually starts it again at once. On the plugin's own session, if it is still stopped after 3 seconds, DisplayXR stops and the game continues in 2D.
+				Emitted when the runtime stops the session. The runtime usually starts it again at once. On the plugin's own session, if it is still stopped after 3 seconds, DisplayXR stops and the game continues in 2D. The rig node that was current starts it again when the game window gets the focus back ([member DisplayXRRig.restart_on_focus]).
 			</description>
 		</signal>
 	</signals>

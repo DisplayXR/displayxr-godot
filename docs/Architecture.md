@@ -465,6 +465,11 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
   normally answers with `READY` (the session begins again) or `EXITING`; a
   session still stopped after 3 seconds falls back to 2D, so the child window
   does not stay over a game that renders nothing.
+- After either fall back on the plugin's own session the interface notes it
+  (`did_session_fall_back()`), and the rig node that was current calls
+  `start()` at the next `NOTIFICATION_APPLICATION_FOCUS_IN`
+  (`restart_on_focus`). A start that fails waits for the focus after that.
+  `uninitialize()` from the game clears the note.
 - `XR_SESSION_STATE_EXITING` from the runtime quits the game.
 
 ## Not done yet

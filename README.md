@@ -193,6 +193,13 @@ Both nodes have `auto_start` (default on). With it off, call `start()` on the
 node when you want DisplayXR to start. `stereo_object_picking` (default on)
 is described under [Mouse picking](#mouse-picking).
 
+When the runtime stops or loses the plugin's own session (a screen lock,
+another app taking the display), the game goes on in 2D. With
+`restart_on_focus` (default on) the rig that was current starts DisplayXR
+again when the game window gets the focus back. Off, or while the window
+keeps the focus, call `start()` on the rig yourself. A game that stopped
+DisplayXR with `uninitialize()` is not restarted.
+
 `uninitialize()` on the interface stops DisplayXR at once: the game goes on
 in plain 2D with no easing. For a smooth stop, call
 `request_display_mode(false)` first, then `uninitialize()` (deferred) once
@@ -441,7 +448,7 @@ func _ready() -> void:
 | `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
-| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D (the rig's `start()` starts DisplayXR again); on the OpenXR module path Godot runs the session's lifecycle. |
+| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D until the window gets the focus back (`restart_on_focus`) or the rig's `start()` is called; on the OpenXR module path Godot runs the session's lifecycle. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
 
@@ -817,11 +824,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
   flags them in the main scene, and the log lists the visible ones at the
   first stereo frame.
-- The plugin's own session does not come back by itself after a fall back to
-  2D: when the runtime stops the session for over 3 s (a screen lock, another
-  app taking the display), the game continues in 2D. Call `start()` on the
-  rig to start it again, for example when the window gets the focus back
-  (`NOTIFICATION_APPLICATION_FOCUS_IN`).
+- After the runtime stops the plugin's own session for over 3 s (a screen
+  lock, another app taking the display), the game continues in 2D until the
+  window gets the focus back (`restart_on_focus`). If the runtime frees the
+  display while the game window keeps the focus, call `start()` on the rig.
+  On Godot's OpenXR module Godot runs the session: a lost session does not
+  start again.
 - Godot's fullscreen window has no minimize box, so on Windows neither a
   click on its taskbar button nor Win+Down minimizes it (the same without the
   plugin). A game can minimize it with

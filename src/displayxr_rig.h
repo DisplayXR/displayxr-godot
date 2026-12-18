@@ -59,6 +59,8 @@ public:
 
 	void set_auto_start(bool p_enabled) { auto_start = p_enabled; }
 	bool get_auto_start() const { return auto_start; }
+	void set_restart_on_focus(bool p_enabled);
+	bool get_restart_on_focus() const { return restart_on_focus; }
 	void set_ipd_factor(float p_value);
 	float get_ipd_factor() const { return ipd_factor; }
 	void set_parallax_factor(float p_value);
@@ -104,8 +106,13 @@ protected:
 	// The rig's framing changed: the plain camera follows (the views follow
 	// on the next frame).
 	void rig_changed();
+	void restart_after_fall_back();
 
 	bool auto_start = true;
+	bool restart_on_focus = true;
+	// This rig was current when the plugin's own session fell back to 2D: it
+	// starts DisplayXR again when the window gets the focus back.
+	bool restart_pending = false;
 	float ipd_factor = 1.0f;
 	float parallax_factor = 1.0f;
 

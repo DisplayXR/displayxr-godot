@@ -186,6 +186,7 @@ bool DisplayXRInterface::_initialize() {
 	if (initialized) {
 		return true;
 	}
+	session_fell_back = false;
 	if (Engine::get_singleton()->is_editor_hint()) {
 		dxr::log_info("not started in the editor; run the project to see 3D.");
 		return false;
@@ -344,6 +345,8 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 }
 
 void DisplayXRInterface::_uninitialize() {
+	// The game stopped it: no restart at the next focus.
+	session_fell_back = false;
 	teardown();
 }
 
@@ -799,6 +802,9 @@ void DisplayXRInterface::update_mode_switch() {
 
 void DisplayXRInterface::fall_back_to_2d(const char *p_why) {
 	dxr::log_warn(p_why, "; continuing in 2D.");
+	// A rig with restart_on_focus starts it again (the own session only:
+	// Godot's OpenXR module cannot start a lost session again).
+	session_fell_back = !openxr_module;
 	// Not from inside XRServer's process loop: at the end of the frame.
 	callable_mp(this, &DisplayXRInterface::teardown).call_deferred();
 }
