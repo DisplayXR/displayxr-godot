@@ -142,6 +142,14 @@ private:
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)
 	XrXlibWindowBindingCreateInfoDXR window_binding = {};
+	// Under Wayland: the game window's sub-surface (dxr_overlay_wayland.cpp).
+	bool ext_wayland_binding = false;
+	XrWaylandSurfaceBindingCreateInfoDXR wayland_binding = {};
+	XrWaylandSurfaceGeometryDXR wayland_geometry = {};
+	PFN_xrSetWaylandSurfaceGeometryDXR set_wayland_geometry = nullptr;
+	bool wayland_geometry_failed = false; // said once
+	uint32_t wayland_refresh_sent = 0; // mHz, 0 = not sent
+	void update_wayland_geometry();
 #elif defined(__APPLE__)
 	XrCocoaWindowBindingCreateInfoDXR window_binding = {};
 #endif

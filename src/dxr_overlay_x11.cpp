@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The child window on X11 (desktop Linux), for XR_DXR_xlib_window_binding.
+// Under Wayland the OverlayWindow is a sub-surface instead, made by
+// create_in_wayland_window() (dxr_overlay_wayland.cpp); the calls below hand
+// over to it then.
 //
 // libX11 is loaded at run time, as Godot loads it, so the plugin builds
 // without X11 headers and loads where there is no X11 (Wayland, headless):
@@ -351,6 +354,10 @@ bool OverlayWindow::create_in_game_window() {
 }
 
 void OverlayWindow::show() {
+	if (wl_surface_) {
+		show_wayland();
+		return;
+	}
 	if (window && display) {
 		ErrorTrap trap;
 		x.XMapWindow(display, (XWindow)window);
@@ -359,6 +366,10 @@ void OverlayWindow::show() {
 }
 
 void OverlayWindow::hide() {
+	if (wl_surface_) {
+		hide_wayland();
+		return;
+	}
 	if (window && display) {
 		ErrorTrap trap;
 		x.XUnmapWindow(display, (XWindow)window);
@@ -367,6 +378,7 @@ void OverlayWindow::hide() {
 }
 
 void OverlayWindow::destroy() {
+	destroy_wayland();
 	if (window && display) {
 		// A game window that is already gone took the child with it.
 		ErrorTrap trap;
@@ -381,6 +393,10 @@ void OverlayWindow::destroy() {
 }
 
 void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
+	if (wl_surface_) {
+		sync_wayland(r_width, r_height);
+		return;
+	}
 	r_width = 0;
 	r_height = 0;
 	if (!window || !parent || !display) {

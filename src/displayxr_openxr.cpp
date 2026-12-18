@@ -5,6 +5,7 @@
 
 #include "displayxr_interface.h"
 #include "dxr_platform.h"
+#include "dxr_wayland.h"
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/open_xrapi_extension.hpp>
@@ -92,6 +93,7 @@ Dictionary DisplayXROpenXRExtension::_get_requested_extensions(uint64_t p_xr_ver
 	request[XR_DXR_WIN32_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #elif defined(__linux__) && !defined(__ANDROID__)
 	request[XR_DXR_XLIB_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
+	request[XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME] = as_handle(&ext_wayland_binding);
 #elif defined(__APPLE__)
 	request[XR_DXR_COCOA_WINDOW_BINDING_EXTENSION_NAME] = as_handle(&ext_window_binding);
 #endif
@@ -109,6 +111,10 @@ void DisplayXROpenXRExtension::_on_instance_destroyed() {
 	ext_cursor_depth = false;
 	ext_local_3d_zone = false;
 	ext_display_zones = false;
+#if defined(__linux__) && !defined(__ANDROID__)
+	ext_wayland_binding = false;
+	set_wayland_geometry = nullptr;
+#endif
 }
 
 uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void *p_next_pointer) {
@@ -137,6 +143,44 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 			dxr::Session::extension_version(gipa, XR_DXR_LOCAL_3D_ZONE_EXTENSION_NAME) >= DisplayXRFeatures::LOCAL_3D_ZONE_MIN_SPEC;
 	feature_extensions.display_zones = ext_display_zones && feature_extensions.local_3d_zone ? dxr::Session::extension_version(gipa, XR_DXR_DISPLAY_ZONES_EXTENSION_NAME) : 0;
 
+#if defined(__linux__) && !defined(__ANDROID__)
+	// Under Wayland the game window comes from the window capture layer
+	// (dxr_wayland.h). The layer goes off here at the latest, so the
+	// runtime's own Vulkan instances never load it.
+	dxr::disarm_wayland_window_capture("the session is being created");
+	if (dxr::wayland_window_capture_armed()) {
+		if (!ext_wayland_binding) {
+			dxr::log_warn("Wayland: this runtime has no ", XR_DXR_WAYLAND_SURFACE_BINDING_EXTENSION_NAME, "; it opens its own window.");
+		} else if (overlay.create_in_wayland_window()) {
+			// Shown once DisplayXRInterface runs on the session, as the
+			// child window is (below).
+			overlay.hide();
+			set_wayland_geometry = nullptr;
+			gipa((XrInstance)api->get_instance(), "xrSetWaylandSurfaceGeometryDXR", reinterpret_cast<PFN_xrVoidFunction *>(&set_wayland_geometry));
+			wayland_geometry_failed = false;
+			// The buffer size: the game window's in device pixels, so the
+			// weave is 1:1 with the panel. The refresh, when the compositor
+			// has said which output the sub-surface is on; else it follows.
+			uint32_t width = 0;
+			uint32_t height = 0;
+			overlay.get_wayland_size(width, height);
+			wayland_geometry = {};
+			wayland_geometry.type = XR_TYPE_WAYLAND_SURFACE_GEOMETRY_DXR;
+			wayland_geometry.next = p_next_pointer;
+			wayland_geometry.width = width;
+			wayland_geometry.height = height;
+			wayland_geometry.refreshMilliHertz = overlay.get_wayland_refresh();
+			wayland_refresh_sent = wayland_geometry.refreshMilliHertz;
+			wayland_binding = {};
+			wayland_binding.type = XR_TYPE_WAYLAND_SURFACE_BINDING_CREATE_INFO_DXR;
+			wayland_binding.next = &wayland_geometry;
+			wayland_binding.wlDisplay = static_cast<wl_display *>(overlay.get_wl_display());
+			wayland_binding.wlSurface = static_cast<wl_surface *>(overlay.get_wl_surface());
+			wayland_binding.transparentBackgroundEnabled = XR_FALSE;
+			return as_handle(&wayland_binding);
+		}
+	}
+#endif
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	if (ext_window_binding) {
 #if defined(__APPLE__)
@@ -424,6 +468,9 @@ void DisplayXROpenXRExtension::update_render_region() {
 	int32_t window_w = 0;
 	int32_t window_h = 0;
 	overlay.sync_to_parent(window_w, window_h);
+#if defined(__linux__) && !defined(__ANDROID__)
+	update_wayland_geometry();
+#endif
 	if (window_w <= 0 || window_h <= 0) {
 		return; // Minimized, or no child window (the runtime's own window).
 	}
@@ -451,6 +498,40 @@ void DisplayXROpenXRExtension::update_render_region() {
 	render_size = size;
 	get_openxr_api()->set_render_region(Rect2i(Point2i(0, 0), size));
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+void DisplayXROpenXRExtension::update_wayland_geometry() {
+	if (!overlay.is_wayland() || !set_wayland_geometry || wayland_geometry_failed) {
+		return;
+	}
+	uint32_t width = 0;
+	uint32_t height = 0;
+	const bool resized = overlay.take_wayland_geometry(width, height);
+	// The refresh of the output the window is on: the runtime cannot read it
+	// under Wayland, and keeps 60 Hz without it. 0 (not known) is not sent.
+	const uint32_t refresh = overlay.get_wayland_refresh();
+	if (!resized && (refresh == 0 || refresh == wayland_refresh_sent)) {
+		return;
+	}
+	if (!resized) {
+		overlay.get_wayland_size(width, height);
+	}
+	if (width == 0 || height == 0) {
+		return;
+	}
+	const XrResult result = set_wayland_geometry(session.get_session(), width, height, refresh);
+	if (XR_FAILED(result)) {
+		wayland_geometry_failed = true;
+		dxr::log_warn("Wayland: the runtime did not take the game window's size (", (int64_t)result, "); the 3D image may not fit the window.");
+		return;
+	}
+	dxr::log_info("Wayland: the runtime presents at ", (int64_t)width, "x", (int64_t)height, " px",
+			refresh ? ", " : "", refresh ? String::num(refresh / 1000.0, 3) + " Hz" : String(), ".");
+	if (refresh) {
+		wayland_refresh_sent = refresh;
+	}
+}
+#endif
 
 void DisplayXROpenXRExtension::fit_swapchain(int32_t p_window_w, int32_t p_window_h) {
 	// Godot sizes its swapchain from the runtime's recommended view size,

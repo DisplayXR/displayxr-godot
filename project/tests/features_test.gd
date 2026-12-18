@@ -21,8 +21,9 @@ extends Node
 ##      Skipped, and said so, when the runtime reports both eyes at one point
 ##      (nobody in front of a tracked display): the cursor stays on the glass.
 ##
-## Under Wayland and on Android the runtime presents into a window of its own,
-## and the zone, the Local2D layer and the cursor are placed in the game
+## Where the runtime presents into a window of its own (on Android, and under
+## Wayland when the plugin could not bind the game window), the render size is
+## 0 x 0 and the zone, the Local2D layer and the cursor are placed in the game
 ## window's pixels (README, Limitations): the zone's render size check and the
 ## cursor checks are skipped there, and said so.
 ##
@@ -88,9 +89,10 @@ func render_size() -> Vector2i:
 	return xr.get_display_info().get("render_size", Vector2i())
 
 
-# The runtime opens its own window (no child window in the game's).
+# The runtime presents into a window of its own (nothing in the game window
+# to size the render target from).
 func runtime_window() -> bool:
-	return DisplayServer.get_name() in ["Wayland", "Android"]
+	return full_render_size == Vector2i()
 
 
 func step_3d() -> void:

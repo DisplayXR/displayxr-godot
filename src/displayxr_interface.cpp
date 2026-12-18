@@ -497,9 +497,18 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
 #else
 	// On X11 Godot's screen positions are the desktop's physical pixels, as
-	// the runtime's rect is. Wayland does not let a window place itself.
+	// the runtime's rect is. Wayland does not let a window place itself: the
+	// window goes fullscreen where it is, and the user moves it (in GNOME,
+	// Super+Shift+an arrow key moves a window to the next monitor, fullscreen
+	// or not). Fullscreen, the 3D image covers the panel 1:1.
 	if (ds->get_name() != "X11") {
-		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display.");
+		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display (in GNOME: Super+Shift+an arrow key).");
+		if (get_setting_bool(SETTING_FULLSCREEN, true)) {
+			const DisplayServer::WindowMode mode = ds->window_get_mode(0);
+			if (mode != DisplayServer::WINDOW_MODE_FULLSCREEN && mode != DisplayServer::WINDOW_MODE_EXCLUSIVE_FULLSCREEN) {
+				ds->window_set_mode(DisplayServer::WINDOW_MODE_FULLSCREEN, 0);
+			}
+		}
 		return;
 	}
 	int screen = -1;

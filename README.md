@@ -851,22 +851,34 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 ## Limitations
 
 - Windows is the tested platform. Linux, macOS and Android build (OpenXR
-  module path) but are not tried on a 3D display yet. On Linux under X11 and on
-  macOS the 3D image shows in the game window; under Wayland and on Android the
-  runtime opens its own window.
+  module path) but are not tried on a 3D display yet. On Linux (X11 and
+  Wayland) and on macOS the 3D image shows in the game window; on Android the
+  runtime opens its own view.
 - On Android the runtime's own view covers the screen, and touches still reach
   the game. Split-screen and freeform windows need
   `XR_DXR_android_surface_binding` (a view of the game's own), which the
   plugin does not chain yet: the runtime's view cannot go into such a window,
   and the app crashes there. Android 12 and later can put any app in
   split-screen on a tablet, whatever the app declares.
-- Where the runtime opens its own window (Wayland, Android), the display zone,
+- Under Wayland the 3D image goes into a sub-surface of the game window
+  (`XR_DXR_wayland_surface_binding`). The plugin finds that window with a
+  Vulkan layer of its own that it sets for Godot's Vulkan instance at start (a
+  manifest in a folder under `$XDG_RUNTIME_DIR`, removed when the session
+  starts or the game quits). A Wayland window cannot place itself: with
+  `displayxr/window/fullscreen_on_display` on (the default), the game window
+  goes fullscreen where it opens, and you move it to the 3D display (in GNOME,
+  Super+Shift+an arrow key). For a window that is not fullscreen the runtime
+  needs the window's position on the panel, which under GNOME comes from the
+  runtime's `window-geometry@displayxr.org` shell extension; without it, play
+  fullscreen. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns the sub-surface off, and
+  the runtime opens its own window as before.
+- Where the runtime opens its own window (Android, and Wayland with the
+  sub-surface off or a runtime without the extension), the display zone,
   Local2D layers and the depth cursor are placed in the game window's pixels,
   not in that window's, and the render target is not fitted to it. Under
   Wayland, keys typed while the runtime's window has the focus go to the
   runtime (its keyboard device switches 2D/3D, for one), not to the game:
-  keep the game window focused. On Linux, `--display-driver x11` puts the 3D
-  image in the game window.
+  keep the game window focused.
 - On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
   the Compatibility renderer DisplayXR does not start and the game runs in 2D.
   Use Forward+ or Mobile.

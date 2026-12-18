@@ -15,11 +15,15 @@
 //   X11      a child window that selects no events, so X delivers them to
 //            the game window (dxr_overlay_x11.cpp); it is made unmapped,
 //            since the server would show it before the runtime presents
+//   Wayland  a sub-surface of the game window with an empty input region,
+//            so the mouse goes to the game window (dxr_overlay_wayland.cpp);
+//            the game window is found by a Vulkan layer (dxr_wayland.h)
 //   macOS    an NSView with its own CAMetalLayer over Godot's content view;
 //            hitTest: returns nil, so the mouse goes to Godot's view
 //            (dxr_overlay_cocoa.mm)
 //
-// Elsewhere there is no child window, and the runtime opens its own.
+// Elsewhere (Android, or when none of these can be made) there is no child
+// window, and the runtime opens its own.
 
 #pragma once
 
@@ -41,6 +45,11 @@ public:
 	// child window in it.
 	bool create_in_game_window();
 
+	// Desktop Linux under Wayland: makes the sub-surface in the game window
+	// the window capture layer found (dxr_wayland.h). False when there is
+	// none (Godot runs on X11, or the layer found nothing).
+	bool create_in_wayland_window();
+
 	// Shows the child window while a session presents into it, and hides it
 	// otherwise, so the game's own image shows when no session runs. A child
 	// window is made shown on Windows and macOS, hidden on X11; the OpenXR
@@ -61,8 +70,29 @@ public:
 	void *get_x11_display() const { return display; } // X11: an Xlib Display*
 	unsigned long get_x11_window() const { return (unsigned long)window; } // X11: a Window (XID)
 	void *get_ns_view() const { return (void *)window; } // macOS: an NSView*
+	bool is_wayland() const { return wl_surface_ != nullptr; }
+	void *get_wl_display() const { return wl_display_; } // Wayland: Godot's wl_display*
+	void *get_wl_surface() const { return wl_surface_; } // Wayland: the sub-surface's wl_surface*
+
+	// Wayland: the buffer size in device pixels (the game window's, which the
+	// runtime is to present at): as the session is created with it, and
+	// whether it changed since it was last taken (sync_to_parent() follows the
+	// window), for xrSetWaylandSurfaceGeometryDXR.
+	void get_wayland_size(uint32_t &r_width, uint32_t &r_height) const;
+	bool take_wayland_geometry(uint32_t &r_width, uint32_t &r_height);
+	// Wayland: the refresh of the output the sub-surface is on, in mHz; 0 =
+	// not known yet.
+	uint32_t get_wayland_refresh() const;
 
 private:
+	// Wayland (dxr_overlay_wayland.cpp).
+	void show_wayland();
+	void hide_wayland();
+	void destroy_wayland();
+	void sync_wayland(int32_t &r_width, int32_t &r_height);
+	void *wl_display_ = nullptr;
+	void *wl_surface_ = nullptr;
+
 	// Unused where there is no child window.
 	uintptr_t window = 0; // HWND, X11 Window, or NSView*
 	[[maybe_unused]] uintptr_t parent = 0;

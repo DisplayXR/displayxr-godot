@@ -6,12 +6,18 @@
   start, before Godot's OpenXR module loads the runtime, so a runtime display
   plug-in that writes to C++ streams while it loads no longer crashes the
   game (`DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1` turns it off).
-- README: Linux offers Vulkan only (no OpenGL binding in the runtime); under
-  Wayland and on Android, where the runtime opens its own window, the display
-  zone, Local2D layers and the depth cursor follow the game window's pixels,
-  and keys typed into the runtime's window go to the runtime.
+- Linux, Wayland: the 3D image goes into a sub-surface of the game window
+  (`XR_DXR_wayland_surface_binding`), found through a Vulkan layer the plugin
+  sets for Godot's Vulkan instance at start, so the runtime no longer opens a
+  second window. The size and refresh follow the game window. With
+  `fullscreen_on_display` on the window goes fullscreen where it is (a Wayland
+  window cannot move itself). `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns it off.
+- README: Linux offers Vulkan only (no OpenGL binding in the runtime); on
+  Android, where the runtime opens its own view, the display zone, Local2D
+  layers and the depth cursor follow the game window's pixels.
 - The features test skips the zone's render size check and the depth cursor
-  checks when the runtime has its own window, and says so.
+  checks when the runtime has its own window (the render size is 0 x 0), and
+  says so.
 
 ## 0.1.0
 
