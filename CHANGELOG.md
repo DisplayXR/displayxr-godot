@@ -16,7 +16,7 @@ First version.
   parallax keep their physical viewing angles at any convergence distance.
 - 2D/3D switching from script, display info, mode change and denial signals.
 - Falls back to 2D when DisplayXR cannot start or the session is lost.
-- Sample scene and a 2D/3D switch smoke test.
+- Sample scene, with a 2D and a 3D app icon, and a 2D/3D switch smoke test.
 - Runs on Godot's own OpenXR module when *XR > OpenXR > Enabled* is on: an
   OpenXR extension wrapper adds the child window, the view rig, the display
   info and mode switching to Godot's session. This covers Vulkan, Direct3D 12
