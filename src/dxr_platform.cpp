@@ -23,6 +23,10 @@
 #include <iterator>
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
+
 namespace dxr {
 
 namespace {
@@ -333,6 +337,32 @@ std::string pictures_folder() {
 	const char *home = std::getenv("HOME");
 	return home && *home ? std::string(home) + "/Pictures" : std::string();
 }
+
+#endif
+
+#if defined(__linux__) && !defined(__ANDROID__)
+
+void load_system_libstdcxx() {
+	const char *off = std::getenv("DXR_GODOT_NO_LIBSTDCXX_PRELOAD");
+	if (off && *off && std::string(off) != "0") {
+		log_info("the system libstdc++ is not preloaded (DXR_GODOT_NO_LIBSTDCXX_PRELOAD).");
+		return;
+	}
+	// RTLD_GLOBAL also makes a copy that is already loaded global (one from
+	// LD_PRELOAD, or a Godot build that links libstdc++ dynamically). It stays
+	// loaded for the life of the process.
+	if (!dlopen("libstdc++.so.6", RTLD_NOW | RTLD_GLOBAL)) {
+		const char *error = dlerror();
+		log_warn("could not load the system libstdc++ (", error ? error : "no error text",
+				"); if the game crashes while the runtime starts, run it with LD_PRELOAD=libstdc++.so.6.");
+		return;
+	}
+	log_info("the system libstdc++ is loaded into the global scope, before the runtime.");
+}
+
+#else
+
+void load_system_libstdcxx() {}
 
 #endif
 
