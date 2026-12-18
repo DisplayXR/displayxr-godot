@@ -19,7 +19,7 @@
   checks when the runtime has its own window (the render size is 0 x 0), and
   says so.
 
-## 0.1.0
+## [0.1.0] - 2026-12-18
 
 First version.
 
