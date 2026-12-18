@@ -859,6 +859,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   split-screen on a tablet, whatever the app declares.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
+- On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session
+  goes on with no XR viewport, and Godot logs `OpenXR: No viewport was marked
+  with use_xr, there is no rendered output!` every frame until DisplayXR
+  starts again. The game's picture is right. For 2D for a while, use
+  `request_display_mode(false)` instead: DisplayXR keeps running, with no
+  such line.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
