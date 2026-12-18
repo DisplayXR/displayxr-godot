@@ -224,7 +224,8 @@ protected:
 private:
 	float convergence_distance = 1.0f; // world units; 0 = infinity
 	float vertical_fov = 60.0f; // degrees
-	bool scale_depth_with_convergence = false;
+	// On by default, as in the Unity and Unreal plugins.
+	bool scale_depth_with_convergence = true;
 };
 
 class DisplayXRDisplay : public DisplayXRRig {

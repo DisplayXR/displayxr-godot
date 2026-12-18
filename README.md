@@ -173,7 +173,7 @@ The node is a normal game camera; eye tracking moves the two eyes around it.
 |---|---|---|
 | `convergence_distance` | 1.0 | Distance (world units) of the plane with no parallax; objects there sit on the display surface. 0 = infinity. |
 | `vertical_fov` | 60° | Vertical field of view. |
-| `scale_depth_with_convergence` | off | On: head motion is scaled so views keep the physical viewing angles at any convergence distance. |
+| `scale_depth_with_convergence` | on | On: head motion is scaled so views keep the physical viewing angles at any convergence distance, as in the Unity and Unreal plugins. Off: one metre of head motion is one world unit, so a far convergence looks flat. |
 | `ipd_factor` | 1.0 | Eye separation scale. |
 | `parallax_factor` | 1.0 | Head-motion parallax scale. |
 
@@ -262,6 +262,11 @@ defaults.
 | `time_constant` | 1.2 s | How quickly it follows. |
 | `depth_scale`, `front_cap_degrees`, `behind_cap_degrees` | 1, 0.6°, 1.2° | The comfort limits, in degrees of disparity at the viewer. |
 | `collision_mask`, `ignore_nearer_than`, `raycast_max_distance` | all, 0, 1000 | What the rays see. Objects need collision shapes. |
+
+The comfort limits assume a fixed eye separation, so with the rig's
+`scale_depth_with_convergence` on (the default) they are approximate, and
+the node warns once, as in the Unity plugin. Turn it off on the rig for exact
+limits.
 
 `reset_convergence()` jumps to the next measurement (after a cut or a
 teleport). The authored `convergence_distance` and `ipd_factor` come back

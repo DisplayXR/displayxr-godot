@@ -10,6 +10,10 @@ First version.
 - Godot renders both eye views straight into the runtime's swapchain (no copy).
 - `DisplayXRCamera` (camera rig) and `DisplayXRDisplay` (display rig) nodes,
   using `XR_DXR_view_rig`. Several rigs per scene; `make_current()` switches.
+- `DisplayXRCamera.scale_depth_with_convergence`, on by default as in the
+  Unity and Unreal plugins: head motion is scaled by the convergence distance
+  over the display's nominal viewing distance, so depth and head-motion
+  parallax keep their physical viewing angles at any convergence distance.
 - 2D/3D switching from script, display info, mode change and denial signals.
 - Falls back to 2D when DisplayXR cannot start or the session is lost.
 - Sample scene and a 2D/3D switch smoke test.
