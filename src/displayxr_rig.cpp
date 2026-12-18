@@ -62,6 +62,8 @@ Transform3D rig_in_origin(const Camera3D *p_rig) {
 void DisplayXRRig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_start", "enabled"), &DisplayXRRig::set_auto_start);
 	ClassDB::bind_method(D_METHOD("get_auto_start"), &DisplayXRRig::get_auto_start);
+	ClassDB::bind_method(D_METHOD("set_restart_on_focus", "enabled"), &DisplayXRRig::set_restart_on_focus);
+	ClassDB::bind_method(D_METHOD("get_restart_on_focus"), &DisplayXRRig::get_restart_on_focus);
 	ClassDB::bind_method(D_METHOD("set_ipd_factor", "value"), &DisplayXRRig::set_ipd_factor);
 	ClassDB::bind_method(D_METHOD("get_ipd_factor"), &DisplayXRRig::get_ipd_factor);
 	ClassDB::bind_method(D_METHOD("set_parallax_factor", "value"), &DisplayXRRig::set_parallax_factor);
@@ -79,6 +81,7 @@ void DisplayXRRig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_eye_transform", "eye"), &DisplayXRRig::get_eye_transform, DEFVAL(EYE_CENTER));
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_start"), "set_auto_start", "get_auto_start");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "restart_on_focus"), "set_restart_on_focus", "get_restart_on_focus");
 	ADD_GROUP("Stereo", "");
 	// Hints for the camera rig; the display rig narrows them to [0, 1].
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ipd_factor", PROPERTY_HINT_RANGE, "0,3,0.01,or_greater"), "set_ipd_factor", "get_ipd_factor");
@@ -144,7 +147,11 @@ void DisplayXRRig::_notification(int p_what) {
 			apply_plain_eye();
 			apply_view_origin();
 		} break;
+		case NOTIFICATION_APPLICATION_FOCUS_IN: {
+			restart_after_fall_back();
+		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			restart_pending = false;
 			release_picking();
 			show_container_drawing();
 			plain_eye_applied = false;
@@ -193,6 +200,29 @@ void DisplayXRRig::rig_changed() {
 	update_plain_camera();
 }
 
+void DisplayXRRig::set_restart_on_focus(bool p_enabled) {
+	restart_on_focus = p_enabled;
+	if (!p_enabled) {
+		restart_pending = false;
+	}
+}
+
+void DisplayXRRig::restart_after_fall_back() {
+	if (!restart_pending || is_editor()) {
+		return;
+	}
+	restart_pending = false;
+	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
+	if (!xr || xr->is_initialized()) {
+		return; // started again meanwhile
+	}
+	dxr::log_info("the window has the focus again: starting DisplayXR again.");
+	if (!start()) {
+		// Still 2D (the runtime is not back yet): try again at the next focus.
+		restart_pending = true;
+	}
+}
+
 bool DisplayXRRig::start() {
 	if (is_editor() || !is_inside_tree()) {
 		return false;
@@ -232,6 +262,7 @@ void DisplayXRRig::attach(const DisplayXRInterface *p_xr) {
 	// pose and would move the node; the rig tracker never gets a pose.
 	set_tracker(p_xr->is_openxr_module() ? StringName(DisplayXROpenXRExtension::RIG_TRACKER) : StringName("head"));
 	xr_active = true;
+	restart_pending = false;
 	// The views are relative to the node: the rendering server's camera goes
 	// back to it.
 	if (plain_eye_applied && is_inside_tree()) {
@@ -372,6 +403,9 @@ void DisplayXRRig::process_rig() {
 			update_picking_takeover();
 		} else {
 			// DisplayXR stopped (a fallback to 2D): a plain camera again.
+			// The current rig starts it again at the next focus if the
+			// runtime stopped or lost the plugin's own session.
+			restart_pending = restart_on_focus && is_current() && xr && xr->did_session_fall_back();
 			detach();
 		}
 	}

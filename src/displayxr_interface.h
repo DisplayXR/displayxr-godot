@@ -150,6 +150,10 @@ public:
 	// True when DisplayXR runs on Godot's OpenXR module (any renderer) rather
 	// than on the plugin's own D3D12 session.
 	bool is_openxr_module() const { return openxr_module; }
+	// True after the plugin's own session fell back to 2D because the runtime
+	// stopped or lost it (not after uninitialize() or a failed start), until
+	// DisplayXR starts or is stopped again.
+	bool did_session_fall_back() const { return session_fell_back; }
 
 	// DisplayXRWindowUI nodes register while in the tree; their canvases are
 	// drawn as window layers while are_window_layers_active().
@@ -291,6 +295,7 @@ private:
 	// When the runtime stopped the plugin's own session (ticks, ms), -1 while
 	// it runs. Stopped for too long: back to 2D.
 	int64_t stopped_since_ms = -1;
+	bool session_fell_back = false;
 
 	// Requests made before the session runs, applied when it starts (-1 none).
 	int queued_display_mode = -1;

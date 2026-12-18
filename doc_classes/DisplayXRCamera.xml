@@ -14,9 +14,10 @@
 		<member name="convergence_distance" type="float" setter="set_convergence_distance" getter="get_convergence_distance" default="1.0">
 			Distance in world units from the camera to the plane with no parallax. Objects on this plane appear on the display surface. 0 means infinity. Negative values are set to 0.
 		</member>
-		<member name="scale_depth_with_convergence" type="bool" setter="set_scale_depth_with_convergence" getter="get_scale_depth_with_convergence" default="false">
-			If [code]true[/code], the viewer's eye motion is scaled from metres to world units by [member convergence_distance] divided by the display's nominal viewing distance. Head-motion parallax and disparity then keep their physical viewing angles at any convergence distance.
-			If [code]false[/code], one metre of eye motion is one world unit, so parallax and disparity grow as [member convergence_distance] gets shorter than the nominal viewing distance, and shrink as it gets longer.
+		<member name="scale_depth_with_convergence" type="bool" setter="set_scale_depth_with_convergence" getter="get_scale_depth_with_convergence" default="true">
+			If [code]true[/code] (the default, as in the Unity and Unreal plugins), the viewer's eye motion is scaled from metres to world units by [member convergence_distance] divided by the display's nominal viewing distance. Head-motion parallax and disparity then keep their physical viewing angles at any convergence distance.
+			If [code]false[/code], one metre of eye motion is one world unit, so parallax and disparity grow as [member convergence_distance] gets shorter than the nominal viewing distance, and shrink as it gets longer: a far convergence looks flat.
+			[DisplayXRAutoConvergence] assumes a fixed eye separation, so with this on its comfort caps are approximate, and it warns once.
 			Needs XR_DXR_view_rig spec 3 or later in the runtime. An older runtime ignores it, and the log warns once.
 		</member>
 		<member name="vertical_fov" type="float" setter="set_vertical_fov" getter="get_vertical_fov" default="60.0">

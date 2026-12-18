@@ -22,6 +22,7 @@ common log lines mean.
 - [Scene setup](#scene-setup)
 - [Project check](#project-check)
 - [Script API](#script-api)
+- [Using the plugin from C#](#using-the-plugin-from-c)
 - [Depth-aware cursor](#depth-aware-cursor)
 - [Display zone](#display-zone)
 - [Local2D layers](#local2d-layers)
@@ -173,7 +174,7 @@ The node is a normal game camera; eye tracking moves the two eyes around it.
 |---|---|---|
 | `convergence_distance` | 1.0 | Distance (world units) of the plane with no parallax; objects there sit on the display surface. 0 = infinity. |
 | `vertical_fov` | 60° | Vertical field of view. |
-| `scale_depth_with_convergence` | off | On: head motion is scaled so views keep the physical viewing angles at any convergence distance. |
+| `scale_depth_with_convergence` | on | On: head motion is scaled so views keep the physical viewing angles at any convergence distance, as in the Unity and Unreal plugins. Off: one metre of head motion is one world unit, so a far convergence looks flat. |
 | `ipd_factor` | 1.0 | Eye separation scale. |
 | `parallax_factor` | 1.0 | Head-motion parallax scale. |
 
@@ -192,6 +193,13 @@ behind it (−Z). The viewer looks through the display as through a window.
 Both nodes have `auto_start` (default on). With it off, call `start()` on the
 node when you want DisplayXR to start. `stereo_object_picking` (default on)
 is described under [Mouse picking](#mouse-picking).
+
+When the runtime stops or loses the plugin's own session (a screen lock,
+another app taking the display), the game goes on in 2D. With
+`restart_on_focus` (default on) the rig that was current starts DisplayXR
+again when the game window gets the focus back. Off, or while the window
+keeps the focus, call `start()` on the rig yourself. A game that stopped
+DisplayXR with `uninitialize()` is not restarted.
 
 `uninitialize()` on the interface stops DisplayXR at once: the game goes on
 in plain 2D with no easing. For a smooth stop, call
@@ -262,6 +270,11 @@ defaults.
 | `time_constant` | 1.2 s | How quickly it follows. |
 | `depth_scale`, `front_cap_degrees`, `behind_cap_degrees` | 1, 0.6°, 1.2° | The comfort limits, in degrees of disparity at the viewer. |
 | `collision_mask`, `ignore_nearer_than`, `raycast_max_distance` | all, 0, 1000 | What the rays see. Objects need collision shapes. |
+
+The comfort limits assume a fixed eye separation, so with the rig's
+`scale_depth_with_convergence` on (the default) they are approximate, and
+the node warns once, as in the Unity plugin. Turn it off on the rig for exact
+limits.
 
 `reset_convergence()` jumps to the next measurement (after a cut or a
 teleport). The authored `convergence_distance` and `ipd_factor` come back
@@ -436,9 +449,56 @@ func _ready() -> void:
 | `eye_tracking_changed(is_tracking, mode)` | The runtime found or lost the viewer's eyes; `mode` is the tracking mode at that time. |
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
-| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D (the rig's `start()` starts DisplayXR again); on the OpenXR module path Godot runs the session's lifecycle. |
+| `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D until the window gets the focus back (`restart_on_focus`) or the rig's `start()` is called; on the OpenXR module path Godot runs the session's lifecycle. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
+
+## Using the plugin from C#
+
+The plugin's classes are GDExtension classes, so Godot's C# bindings have no
+C# types for them. C# (Godot 4.8 .NET) reaches them through Godot's generic
+calls, on both paths:
+
+- The interface: `ClassDB.ClassCallStatic("DisplayXRInterface", "get_singleton")`,
+  or `XRServer.FindInterface("DisplayXR")`. Both give the same object, typed
+  as `XRInterface`.
+- A plugin node comes to C# as its closest built-in type: `DisplayXRCamera`
+  and `DisplayXRDisplay` as `XRCamera3D`, `DisplayXRWindowUI` and
+  `DisplayXRLocal2D` as `CanvasLayer`, `DisplayXRAutoConvergence` as `Node`.
+  `GetClass()` and `IsClass()` give the plugin's class.
+- Methods with `Call`, properties with `Get` / `Set`, signals with `Connect`
+  and `Callable.From`, by the names in the class reference (`is_display_3d`,
+  not `IsDisplay3D`). Enum values are their ints. A new plugin node:
+  `ClassDB.Instantiate("DisplayXRWindowUI").As<CanvasLayer>()`.
+- A C# script of your own on a plugin node extends that built-in type (for
+  example `XRCamera3D` on a `DisplayXRCamera`); the node keeps working as
+  before.
+
+```csharp
+using Godot;
+
+public partial class Game : Node3D
+{
+    // Per-frame calls: a cached StringName saves a conversion each call.
+    private static readonly StringName IsDisplay3D = "is_display_3d";
+    private XRInterface _xr;
+
+    public override void _Ready()
+    {
+        _xr = ClassDB.ClassCallStatic("DisplayXRInterface", "get_singleton").As<XRInterface>();
+        _xr.Connect("display_mode_changed", Callable.From((bool is3D) => GD.Print(is3D ? "3D" : "2D")));
+        _xr.Call("call_when_running", Callable.From(() => _xr.Call("request_display_mode", false)));
+
+        var rig = GetNode<XRCamera3D>("XROrigin3D/DisplayXRCamera");
+        rig.Set("convergence_distance", 1.5f);
+    }
+
+    public override void _Process(double delta)
+    {
+        bool is3D = _xr.Call(IsDisplay3D).AsBool();
+    }
+}
+```
 
 ## Depth-aware cursor
 
@@ -799,6 +859,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   split-screen on a tablet, whatever the app declares.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
+- On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session
+  goes on with no XR viewport, and Godot logs `OpenXR: No viewport was marked
+  with use_xr, there is no rendered output!` every frame until DisplayXR
+  starts again. The game's picture is right. For 2D for a while, use
+  `request_display_mode(false)` instead: DisplayXR keeps running, with no
+  such line.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
@@ -812,11 +878,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   scene, or use `DisplayXRWindowUI` / `DisplayXRLocal2D`. The project check
   flags them in the main scene, and the log lists the visible ones at the
   first stereo frame.
-- The plugin's own session does not come back by itself after a fall back to
-  2D: when the runtime stops the session for over 3 s (a screen lock, another
-  app taking the display), the game continues in 2D. Call `start()` on the
-  rig to start it again, for example when the window gets the focus back
-  (`NOTIFICATION_APPLICATION_FOCUS_IN`).
+- After the runtime stops the plugin's own session for over 3 s (a screen
+  lock, another app taking the display), the game continues in 2D until the
+  window gets the focus back (`restart_on_focus`). If the runtime frees the
+  display while the game window keeps the focus, call `start()` on the rig.
+  On Godot's OpenXR module Godot runs the session: a lost session does not
+  start again.
 - Godot's fullscreen window has no minimize box, so on Windows neither a
   click on its taskbar button nor Win+Down minimizes it (the same without the
   plugin). A game can minimize it with
