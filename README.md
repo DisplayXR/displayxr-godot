@@ -22,6 +22,7 @@ common log lines mean.
 - [Scene setup](#scene-setup)
 - [Project check](#project-check)
 - [Script API](#script-api)
+- [Using the plugin from C#](#using-the-plugin-from-c)
 - [Depth-aware cursor](#depth-aware-cursor)
 - [Display zone](#display-zone)
 - [Local2D layers](#local2d-layers)
@@ -451,6 +452,53 @@ func _ready() -> void:
 | `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D until the window gets the focus back (`restart_on_focus`) or the rig's `start()` is called; on the OpenXR module path Godot runs the session's lifecycle. |
 | `session_lost` | The session was lost; the game continues in 2D. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
+
+## Using the plugin from C#
+
+The plugin's classes are GDExtension classes, so Godot's C# bindings have no
+C# types for them. C# (Godot 4.8 .NET) reaches them through Godot's generic
+calls, on both paths:
+
+- The interface: `ClassDB.ClassCallStatic("DisplayXRInterface", "get_singleton")`,
+  or `XRServer.FindInterface("DisplayXR")`. Both give the same object, typed
+  as `XRInterface`.
+- A plugin node comes to C# as its closest built-in type: `DisplayXRCamera`
+  and `DisplayXRDisplay` as `XRCamera3D`, `DisplayXRWindowUI` and
+  `DisplayXRLocal2D` as `CanvasLayer`, `DisplayXRAutoConvergence` as `Node`.
+  `GetClass()` and `IsClass()` give the plugin's class.
+- Methods with `Call`, properties with `Get` / `Set`, signals with `Connect`
+  and `Callable.From`, by the names in the class reference (`is_display_3d`,
+  not `IsDisplay3D`). Enum values are their ints. A new plugin node:
+  `ClassDB.Instantiate("DisplayXRWindowUI").As<CanvasLayer>()`.
+- A C# script of your own on a plugin node extends that built-in type (for
+  example `XRCamera3D` on a `DisplayXRCamera`); the node keeps working as
+  before.
+
+```csharp
+using Godot;
+
+public partial class Game : Node3D
+{
+    // Per-frame calls: a cached StringName saves a conversion each call.
+    private static readonly StringName IsDisplay3D = "is_display_3d";
+    private XRInterface _xr;
+
+    public override void _Ready()
+    {
+        _xr = ClassDB.ClassCallStatic("DisplayXRInterface", "get_singleton").As<XRInterface>();
+        _xr.Connect("display_mode_changed", Callable.From((bool is3D) => GD.Print(is3D ? "3D" : "2D")));
+        _xr.Call("call_when_running", Callable.From(() => _xr.Call("request_display_mode", false)));
+
+        var rig = GetNode<XRCamera3D>("XROrigin3D/DisplayXRCamera");
+        rig.Set("convergence_distance", 1.5f);
+    }
+
+    public override void _Process(double delta)
+    {
+        bool is3D = _xr.Call(IsDisplay3D).AsBool();
+    }
+}
+```
 
 ## Depth-aware cursor
 
