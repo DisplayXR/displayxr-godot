@@ -21,6 +21,11 @@ extends Node
 ##      Skipped, and said so, when the runtime reports both eyes at one point
 ##      (nobody in front of a tracked display): the cursor stays on the glass.
 ##
+## Under Wayland and on Android the runtime presents into a window of its own,
+## and the zone, the Local2D layer and the cursor are placed in the game
+## window's pixels (README, Limitations): the zone's render size check and the
+## cursor checks are skipped there, and said so.
+##
 ## Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start.
 
 var wait_frames := 90
@@ -83,6 +88,11 @@ func render_size() -> Vector2i:
 	return xr.get_display_info().get("render_size", Vector2i())
 
 
+# The runtime opens its own window (no child window in the game's).
+func runtime_window() -> bool:
+	return DisplayServer.get_name() in ["Wayland", "Android"]
+
+
 func step_3d() -> void:
 	if not xr.is_display_3d():
 		failures.append("the display is not in 3D")
@@ -119,7 +129,9 @@ func step_zone() -> void:
 	print("FEATURES: zone ", zone_pixels, " px (", zone, " in viewport units), render ", zone_size, " (full ", full_render_size, ")")
 	# Godot's OpenXR module renders the zone's region of its swapchain; the
 	# plugin's own session keeps the window's render size.
-	if path == "openxr_module" and (zone_size.x >= full_render_size.x or zone_size.y >= full_render_size.y):
+	if runtime_window():
+		print("FEATURES: SKIPPED the zone's render size check: the runtime has its own window (", DisplayServer.get_name(), ")")
+	elif path == "openxr_module" and (zone_size.x >= full_render_size.x or zone_size.y >= full_render_size.y):
 		failures.append("render size %s is not smaller than the full %s with a zone" % [zone_size, full_render_size])
 	elif path != "openxr_module" and zone_size != full_render_size:
 		failures.append("render size %s with a zone, %s without" % [zone_size, full_render_size])
@@ -188,6 +200,11 @@ func step_cursor_check() -> void:
 	if state != DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED and eyes_coincide():
 		cursor_skipped = true
 		print("FEATURES: SKIPPED the depth cursor checks: the runtime reports both eyes at one point ", xr.get_physical_eye_positions(), " (nobody in front of the display?)")
+		xr.set_cursor_depth_enabled(false)
+		return
+	if runtime_window():
+		cursor_skipped = true
+		print("FEATURES: SKIPPED the depth cursor checks: the runtime has its own window (", DisplayServer.get_name(), ")")
 		xr.set_cursor_depth_enabled(false)
 		return
 	if state == DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED:

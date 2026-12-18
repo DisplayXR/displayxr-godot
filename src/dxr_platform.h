@@ -63,4 +63,15 @@ void *find_game_window();
 // folder), empty if unknown.
 std::string pictures_folder();
 
+// Linux (not Android): loads the system's libstdc++ into the process's global
+// scope, before Godot's OpenXR module loads the runtime. Godot's official
+// Linux builds and this plugin link libstdc++ statically, so the system's
+// copy otherwise first arrives with the runtime. A display plug-in of the
+// runtime loads a library that writes to C++ streams while it loads, and the
+// game crashed there in that case; with the system's libstdc++ already global
+// (as LD_PRELOAD=libstdc++.so.6 makes it) it did not.
+// DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1 turns it off. Logs what it did; does
+// nothing elsewhere.
+void load_system_libstdcxx();
+
 } // namespace dxr

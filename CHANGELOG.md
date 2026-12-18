@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Linux: the plugin loads the system's libstdc++ into the global scope at
+  start, before Godot's OpenXR module loads the runtime, so a runtime display
+  plug-in that writes to C++ streams while it loads no longer crashes the
+  game (`DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1` turns it off).
+- README: Linux offers Vulkan only (no OpenGL binding in the runtime); under
+  Wayland and on Android, where the runtime opens its own window, the display
+  zone, Local2D layers and the depth cursor follow the game window's pixels,
+  and keys typed into the runtime's window go to the runtime.
+- The features test skips the zone's render size check and the depth cursor
+  checks when the runtime has its own window, and says so.
+
+## 0.1.0
+
 First version.
 
 - GDExtension for Godot 4.8 or later on Windows, Direct3D 12 (Forward+ and Mobile).
