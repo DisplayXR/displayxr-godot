@@ -69,8 +69,6 @@ public:
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_state_stopping() override;
-	void _on_state_ready() override;
-	void _on_state_focused() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
@@ -140,9 +138,6 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
-	// After Godot began the session: reads the mode table again and reports
-	// a mode the runtime restored without an event.
-	void recheck_active_mode();
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

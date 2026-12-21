@@ -498,9 +498,22 @@ bool Session::finish_session_setup() {
 	lost = false;
 	loss_unreported = false;
 	state = XR_SESSION_STATE_UNKNOWN;
+	has_begun = false;
 	refresh_modes();
 	log_modes();
 	return true;
+}
+
+void Session::refresh_modes_at_begin() {
+	// The first begin reads the table as it is. A later one (after a stop,
+	// such as Home and back on Android) keeps the mode this session was in:
+	// the runtime restores it inside xrBeginSession and sends no event for
+	// that, and on a service path isActive is the display's mode (the Home
+	// screen's 2D), not this session's. A mode the runtime really changes
+	// comes as an event, which refresh_modes(index) follows.
+	const RenderingMode *m = has_begun ? get_active_mode() : nullptr;
+	refresh_modes(m ? (int32_t)m->index : -1);
+	has_begun = true;
 }
 
 void Session::destroy_session() {
@@ -535,6 +548,7 @@ void Session::destroy_session() {
 	session = XR_NULL_HANDLE;
 	state = XR_SESSION_STATE_UNKNOWN;
 	modes.clear();
+	has_begun = false;
 	pending_mode_request = -1;
 	xrRequestDisplayModeDXR_ = nullptr;
 	xrRequestDisplayRenderingModeDXR_ = nullptr;
@@ -581,7 +595,7 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 		switch (p_state) {
 			case XR_SESSION_STATE_READY:
 				running = true;
-				refresh_modes();
+				refresh_modes_at_begin();
 				r_events.push_back({ SessionEvent::SESSION_STARTED });
 				break;
 			case XR_SESSION_STATE_STOPPING:
@@ -607,7 +621,7 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 			XrResult result = xrBeginSession_(session, &begin);
 			if (XR_SUCCEEDED(result)) {
 				running = true;
-				refresh_modes();
+				refresh_modes_at_begin();
 				r_events.push_back({ SessionEvent::SESSION_STARTED });
 			} else {
 				log_error("xrBeginSession failed: ", xr_str(result));
@@ -960,24 +974,6 @@ const RenderingMode *Session::get_active_mode() const {
 		}
 	}
 	return nullptr;
-}
-
-bool Session::recheck_active_mode(std::vector<SessionEvent> &r_events) {
-	if (!running || session == XR_NULL_HANDLE) {
-		return false;
-	}
-	const RenderingMode *before = get_active_mode();
-	const int64_t before_index = before ? (int64_t)before->index : -1;
-	refresh_modes();
-	const RenderingMode *m = get_active_mode();
-	if (!m || (int64_t)m->index == before_index) {
-		return false;
-	}
-	const bool is_3d = m->hardware_3d && m->view_count >= 2;
-	log_info("rendering mode ", before_index, " -> ", (int64_t)m->index, is_3d ? " (3D)" : " (2D)",
-			", read after the session began");
-	r_events.push_back({ SessionEvent::MODE_CHANGED, is_3d ? 1 : 0 });
-	return true;
 }
 
 bool Session::has_rendering_mode(bool p_3d) const {

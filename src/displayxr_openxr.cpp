@@ -361,35 +361,6 @@ void DisplayXROpenXRExtension::_on_state_stopping() {
 	}
 }
 
-void DisplayXROpenXRExtension::_on_state_ready() {
-	// Godot calls this after its xrBeginSession; the READY event reached
-	// _on_event_polled before that, so the mode table read there is from
-	// before the session began. A runtime can restore the game's mode inside
-	// xrBeginSession without an event: the Android service does so when the
-	// game comes back from the Home screen, after it showed the Home screen
-	// in 2D.
-	recheck_active_mode();
-}
-
-void DisplayXROpenXRExtension::_on_state_focused() {
-	// Once more: the runtime can apply the restored mode a little later.
-	recheck_active_mode();
-}
-
-void DisplayXROpenXRExtension::recheck_active_mode() {
-	if (session.get_instance() == XR_NULL_HANDLE) {
-		return;
-	}
-	if (session.recheck_active_mode(pending_events)) {
-		session.refresh_display_info();
-	}
-	// As in _on_event_polled: only the running interface reads them.
-	const DisplayXRInterface *xr = DisplayXRInterface::get_singleton();
-	if (!xr || !xr->is_initialized() || !xr->is_openxr_module()) {
-		pending_events.clear();
-	}
-}
-
 bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 	if (session.get_instance() == XR_NULL_HANDLE || !p_event) {
 		return false;
