@@ -962,6 +962,24 @@ const RenderingMode *Session::get_active_mode() const {
 	return nullptr;
 }
 
+bool Session::recheck_active_mode(std::vector<SessionEvent> &r_events) {
+	if (!running || session == XR_NULL_HANDLE) {
+		return false;
+	}
+	const RenderingMode *before = get_active_mode();
+	const int64_t before_index = before ? (int64_t)before->index : -1;
+	refresh_modes();
+	const RenderingMode *m = get_active_mode();
+	if (!m || (int64_t)m->index == before_index) {
+		return false;
+	}
+	const bool is_3d = m->hardware_3d && m->view_count >= 2;
+	log_info("rendering mode ", before_index, " -> ", (int64_t)m->index, is_3d ? " (3D)" : " (2D)",
+			", read after the session began");
+	r_events.push_back({ SessionEvent::MODE_CHANGED, is_3d ? 1 : 0 });
+	return true;
+}
+
 bool Session::has_rendering_mode(bool p_3d) const {
 	return xrRequestDisplayRenderingModeDXR_ && find_mode_for_kind(modes, p_3d) != nullptr;
 }

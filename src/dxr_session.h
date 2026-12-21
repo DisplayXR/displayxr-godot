@@ -242,6 +242,12 @@ public:
 	bool capture_atlas(const char *p_path_prefix, bool p_projection_only, AtlasCapture &r_capture);
 	const std::vector<RenderingMode> &get_modes() const { return modes; }
 	void refresh_modes(int32_t p_prefer_index = -1);
+	// Reads the mode table again while the session runs, and reports a
+	// MODE_CHANGED when the active mode moved without an event. Godot's
+	// OpenXR module begins the session after the READY event reached the
+	// wrapper, and a runtime can restore the game's mode inside
+	// xrBeginSession. Returns true when it reported one.
+	bool recheck_active_mode(std::vector<SessionEvent> &r_events);
 	void log_modes() const;
 
 	bool is_session_running() const { return running; }
