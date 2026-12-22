@@ -138,6 +138,10 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
+	// The child window shows covered since interface_started(), until Godot
+	// submits the first frame with an XR viewport in it.
+	bool overlay_covered = false;
+	bool xr_viewport_drawn = false; // since then
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

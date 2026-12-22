@@ -57,7 +57,7 @@ The extension adds:
 |---|---|
 | `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux, `XR_DXR_cocoa_window_binding` on macOS), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
 | `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11, as the window whose content view is a `GodotContentView` on macOS. Without the window (Wayland, no libX11) the runtime opens its own. |
-| `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. The child window shows only while `DisplayXRInterface` runs on the session (`interface_started()` / `interface_stopped()`): Godot's session goes on after `uninitialize()`, with no XR viewport, and the runtime would keep showing its last 3D frame over the game's own image. After a stop the child hides two frames later (`_on_process()` counts them), once Godot has presented its 2D image: until then the game window holds Godot's OpenXR mirror of the last 3D frame (the left view, stretched or in a corner). |
+| `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. The child window shows only while `DisplayXRInterface` runs on the session (`interface_started()` / `interface_stopped()`): Godot's session goes on after `uninitialize()`, with no XR viewport, and the runtime would keep showing its last 3D frame over the game's own image. After a stop the child hides two frames later (`_on_process()` counts them), once Godot has presented its 2D image: until then the game window holds Godot's OpenXR mirror of the last 3D frame (the left view, stretched or in a corner). A start on a session that already runs shows the child covered on Windows (`show_covered()`): it still holds the 3D frame from before the stop, so the game's 2D image stays until Godot has submitted the first new frame. |
 | `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's; a display zone goes in front of it. |
 | `_set_projection_layer_and_get_next_pointer` | The display zone (and its feather) on Godot's projection layer. |
 | `_on_process` (after `xrWaitFrame`) | Moves the window to the 3D display when the display's desktop rect is first known or changes (see Window). Every frame: follows the window size, sets the render region (the zone's view size while a zone is active), locates the views for the rig node. That locate also carries the depth cursor's hint, in Godot's play space: the runtime draws the cursor only for a projection layer in the locate's space. |
@@ -238,7 +238,9 @@ is loaded directly, as in the Unreal plugin (its ADR-001).
      cross adapters and present black (as in the Unity plugin);
    - move the game window to the 3D display and make it fullscreen (settings,
      see Window);
-   - create the child window, then the session bound to it;
+   - create the child window, then the session bound to it (over a game that
+     already shows, the child stays covered until the second frame is
+     submitted: it is empty until the runtime presents);
    - add a `head` tracker (Godot's `XRCamera3D` only asks the interface for
      views while a tracker of its name exists; it never gets a pose);
    - hands and controllers (`displayxr/input/*` settings): their optional
@@ -414,6 +416,18 @@ a picture that is already flat. From 2D to 3D the rendering mode is requested
 first and the scale then rises to 1. A switch can turn back mid-way; a 3D to
 2D switch that has not reached its request never changes the rendering mode. A 3D mode the app
 did not ask for (the display's own button) brings the scale back up.
+
+A start over the game's 2D picture (`begin_flat_start()`: a stop and a start,
+a restart at the focus, a start from a script) begins at scale 0 and eases in
+the same way, 0.3 s after the second frame with views, as after a restore from
+minimized. At the launch there is no picture yet, and 3D starts at once.
+
+**Showing and hiding the child on Windows.** The runtime drops the lens and
+stops presenting while nobody can see its window. It checks that on the window
+events of top-level windows, and otherwise twice a second. A child window's
+show or hide is not one of them, so the plugin raises the event for the
+child's top-level window (`announce_child()`); without it the lens and the
+picture follow up to 0.5 s late.
 
 ## Window UI
 

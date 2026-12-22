@@ -51,12 +51,23 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 
 void DisplayXROpenXRExtension::interface_started() {
 	overlay_hide_frames = 0;
-	if (is_active()) {
+	if (!is_active()) {
+		return;
+	}
+	if (session.is_session_running()) {
+		// The child window may hold a 3D frame from before the interface last
+		// stopped, and the first new one takes a while (Godot rebuilds the
+		// render target): until then the game's 2D image stays.
+		overlay.show_covered();
+		overlay_covered = true;
+		xr_viewport_drawn = false;
+	} else {
 		overlay.show();
 	}
 }
 
 void DisplayXROpenXRExtension::interface_stopped() {
+	overlay_covered = false;
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
@@ -70,6 +81,7 @@ void DisplayXROpenXRExtension::interface_stopped() {
 
 void DisplayXROpenXRExtension::hide_overlay_now() {
 	overlay_hide_frames = 0;
+	overlay_covered = false;
 	overlay.hide();
 }
 
@@ -286,6 +298,7 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
+	xr_viewport_drawn = true;
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
@@ -310,6 +323,12 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	// and before xrEndFrame, which needs the images released. It may ask more
 	// than once a frame; release() is then a no-op.
 	window_layers.release();
+	if (overlay_covered && xr_viewport_drawn) {
+		// Godot has just presented this frame, and from now on the game window
+		// holds the mirror of the left view (interface_stopped()).
+		overlay_covered = false;
+		overlay.uncover();
+	}
 	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
 

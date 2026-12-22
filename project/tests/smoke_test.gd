@@ -5,7 +5,9 @@ extends Node
 ## switch to the display rig and back, a quad with the stereo image shader
 ## (a shader error shows in the log), a DisplayXRWindowUI whose box must be
 ## in every view of the captured atlases (one in 2D, one in 3D), and stereo
-## picking: a click at the centre of the window must reach a body there.
+## picking: a click at the centre of the window must reach a body there. Last,
+## it stops DisplayXR and starts it again: the views must begin flat, over the
+## game's 2D picture, and the 3D must ease in.
 ##
 ##   Godot_v4.8-stable_win64_console.exe --path project res://tests/smoke_test.tscn
 ##
@@ -29,6 +31,12 @@ var pick_clicks := 0
 var click_frame := -1
 var first_visible := Vector2()
 var first_window := Vector2i()
+var restart := RESTART_NONE
+var restart_frame := 0
+var eyes_apart := 0.0 # before the stop
+var eased := false
+
+enum { RESTART_NONE, RESTART_STOPPED, RESTART_STARTED, RESTART_FLAT }
 
 @onready var camera_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRCamera
 @onready var display_rig: DisplayXRRig = $Main/XROrigin3D/DisplayXRDisplay
@@ -191,10 +199,69 @@ func check_window_ui_in(path: String) -> bool:
 	return true
 
 
+func eye_separation() -> float:
+	var eyes := xr.get_eye_positions()
+	return eyes[0].distance_to(eyes[1]) if eyes.size() == 2 else -1.0
+
+
+func begin_restart() -> void:
+	eyes_apart = eye_separation()
+	print("SMOKE: stopping DisplayXR (eyes %.4f apart)" % eyes_apart)
+	if eyes_apart <= 0.0:
+		failures.append("the eyes are not apart in 3D")
+	xr.uninitialize()
+	if xr.is_initialized():
+		failures.append("DisplayXR runs after uninitialize()")
+	restart = RESTART_STOPPED
+	restart_frame = frame
+
+
+func step_restart() -> void:
+	var separation := eye_separation() if xr.is_initialized() else -1.0
+	match restart:
+		RESTART_STOPPED:
+			if frame - restart_frame < 60:
+				return
+			print("SMOKE: starting it again")
+			if not camera_rig.start():
+				failures.append("DisplayXR did not start again")
+				finish()
+				return
+			restart = RESTART_STARTED
+			restart_frame = frame
+		RESTART_STARTED:
+			if separation >= 0.0:
+				if separation > eyes_apart * 0.01:
+					failures.append("the views begin %.4f apart after the start, not flat" % separation)
+				restart = RESTART_FLAT
+		RESTART_FLAT:
+			eased = eased or xr.is_mode_switching()
+			if xr.is_display_3d() and not xr.is_mode_switching() and separation > eyes_apart * 0.5:
+				if xr.mode_switch_seconds > 0.0 and not eased:
+					failures.append("the 3D did not ease in after the start")
+				print("SMOKE: 3D again, eyes %.4f apart" % separation)
+				finish()
+				return
+	if restart != RESTART_STOPPED and frame - restart_frame > 1200:
+		failures.append("no 3D again after the start (eyes %.4f apart)" % separation)
+		finish()
+
+
+func finish() -> void:
+	for f in failures:
+		print("SMOKE: FAIL ", f)
+	print("SMOKE: ", "PASS" if failures.is_empty() else "FAIL")
+	get_tree().quit(0 if failures.is_empty() else 1)
+	set_process(false)
+
+
 func _process(_delta: float) -> void:
 	if xr == null:
 		return
 	frame += 1
+	if restart != RESTART_NONE:
+		step_restart()
+		return
 	if frame % wait_frames == wait_frames / 2:
 		# Midway between switches, so the mode holds until the runtime
 		# captures (at the next frame): once in 2D, once in 3D.
@@ -266,10 +333,7 @@ func _process(_delta: float) -> void:
 		check_atlases_written()
 		if mode_events < SWITCHES:
 			failures.append("%d mode change event(s) for %d request(s)" % [mode_events, SWITCHES])
-		for f in failures:
-			print("SMOKE: FAIL ", f)
-		print("SMOKE: ", "PASS" if failures.is_empty() else "FAIL")
-		get_tree().quit(0 if failures.is_empty() else 1)
+		begin_restart()
 		return
 
 	switches += 1

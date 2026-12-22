@@ -230,6 +230,9 @@ private:
 	void emit_session_events(const std::vector<dxr::SessionEvent> &p_events);
 	void set_eye_tracking_signalled(bool p_tracking);
 	void apply_queued_requests();
+	// A start while the game already shows in 2D (again after a stop, or from
+	// a script): the views begin flat, and update_mode_switch() eases them in.
+	void begin_flat_start();
 	// Advances the smooth 2D/3D switch (real time) and sends its request.
 	void update_mode_switch();
 	// While the main window renders XR, Godot sizes its viewport to the
@@ -304,9 +307,11 @@ private:
 	// last requested until the runtime reports it (-1 none).
 	dxr::ModeSwitch mode_switch;
 	uint64_t mode_switch_ticks_usec = 0;
-	// When the minimized window could draw again (0: not since a minimize).
+	// Flat since then, before the 3D eases in: the minimized window could draw
+	// again, or DisplayXR started over a 2D picture (0: no hold).
 	uint64_t restored_usec = 0;
 	bool minimized_seen = false;
+	int start_hold_frames = 0; // frames until that hold counts, after a start
 	int mode_requested = -1;
 	bool root_canvas_set = false;
 	Transform2D root_canvas_saved; // the root's own global canvas transform
