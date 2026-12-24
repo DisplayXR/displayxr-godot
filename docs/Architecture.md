@@ -350,9 +350,10 @@ the surface's size), as in the Unity plugin:
   viewport of one pixel, which applies at the runtime's next present (the
   plugin commits it for a runtime that presents nothing). The runtime cannot
   see that the sub-surface is hidden, so the plugin turns the lens off and on
-  with it (`set_wayland_lens()`). After a lost session whose runtime no longer
-  presents, it is unmapped one second after the hide (`check_wayland_hide()`);
-  after a destroyed session it is destroyed (`drop_wayland_weave()`).
+  with it (`set_wayland_lens()`), and off after `xrBeginSession` while it is
+  hidden. After a lost session whose runtime no longer presents, it is
+  unmapped one second after the hide (`check_wayland_hide()`); after a
+  destroyed session it is destroyed (`drop_wayland_weave()`).
 - **V-Sync.** While the sub-surface covers the window, Godot's own surface
   gets no frame callbacks either: `set_vsync_for_session()` sets Godot's
   V-Sync to mailbox for the session, and the game's mode comes back once the

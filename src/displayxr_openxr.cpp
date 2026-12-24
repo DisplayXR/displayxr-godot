@@ -596,6 +596,16 @@ uint64_t DisplayXROpenXRExtension::_set_projection_layer_and_get_next_pointer(vo
 	return as_handle(features.chain_projection_layer(p_next_pointer));
 }
 
+void DisplayXROpenXRExtension::_on_state_ready() {
+#if defined(__linux__) && !defined(__ANDROID__)
+	// xrBeginSession (just called) turns the lens on for the 3D mode, also
+	// when DisplayXR is stopped or not started yet (a 2D menu).
+	if (overlay.is_wayland_hidden()) {
+		set_wayland_lens(false);
+	}
+#endif
+}
+
 void DisplayXROpenXRExtension::_on_state_stopping() {
 	// No frames from here: the runtime stops drawing the cursor, and a hide
 	// that waits for frames happens now.

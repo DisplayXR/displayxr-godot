@@ -69,6 +69,7 @@ public:
 	int32_t _get_composition_layer_order(int32_t p_index) override;
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
+	void _on_state_ready() override;
 	void _on_state_stopping() override;
 	void _on_state_loss_pending() override;
 	bool _on_event_polled(const void *p_event) override;

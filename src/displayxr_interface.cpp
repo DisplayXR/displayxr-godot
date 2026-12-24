@@ -52,6 +52,7 @@ constexpr int START_HOLD_FRAMES = 2;
 
 // Wayland: mailbox V-Sync that held this many frames was there to hold.
 constexpr int VSYNC_HELD_FRAMES = 10;
+constexpr int VSYNC_MAX_RETRIES = 3;
 
 // The game already shows its own image, in 2D: not so while it launches.
 bool is_game_showing() {
@@ -379,6 +380,8 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 		previous_vsync = ds->window_get_vsync_mode(0);
 		vsync_for_wayland_weave = wayland_weave; // also if mailbox is the game's own: kept so
 		vsync_mailbox_frames = 0;
+		vsync_retries = 0;
+		vsync_game_enabled = false;
 		if (previous_vsync != session_mode) {
 			ds->window_set_vsync_mode(session_mode, 0);
 			vsync_changed = true;
@@ -416,13 +419,24 @@ void DisplayXRInterface::keep_wayland_vsync() {
 	DisplayServer *ds = DisplayServer::get_singleton();
 	const DisplayServer::VSyncMode mode = ds->window_get_vsync_mode(0);
 	if (mode == DisplayServer::VSYNC_MAILBOX) {
-		vsync_mailbox_frames = std::min(vsync_mailbox_frames + 1, VSYNC_HELD_FRAMES);
+		if (vsync_mailbox_frames < VSYNC_HELD_FRAMES && ++vsync_mailbox_frames == VSYNC_HELD_FRAMES && vsync_game_enabled) {
+			previous_vsync = DisplayServer::VSYNC_ENABLED;
+			vsync_game_enabled = false;
+		}
 		return;
 	}
 	if (mode == DisplayServer::VSYNC_ENABLED && vsync_mailbox_frames < VSYNC_HELD_FRAMES) {
-		return; // Godot itself falls back to it at once where there is no mailbox
+		// Set by the game, or by Godot, which falls back to it at once where
+		// there is no mailbox: then trying again does not help.
+		if (vsync_retries >= VSYNC_MAX_RETRIES) {
+			return;
+		}
+		vsync_retries++;
+		vsync_game_enabled = true;
+	} else {
+		previous_vsync = mode;
+		vsync_game_enabled = false;
 	}
-	previous_vsync = mode;
 	ds->window_set_vsync_mode(DisplayServer::VSYNC_MAILBOX, 0);
 	vsync_changed = true;
 	vsync_mailbox_frames = 0;
