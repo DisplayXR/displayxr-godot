@@ -45,6 +45,15 @@ constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
 // eases in: Windows plays its restore animation from a snapshot of the window
 // meanwhile, and an ease that ran then was over before the window showed.
 constexpr uint64_t RESTORE_HOLD_USEC = 300000;
+// A start over a 2D picture holds and eases in the same way. The hold counts
+// from the second frame with views: Godot rebuilds the render target in the
+// first, which can take 0.1 s or more.
+constexpr int START_HOLD_FRAMES = 2;
+
+// The game already shows its own image, in 2D: not so while it launches.
+bool is_game_showing() {
+	return Engine::get_singleton()->get_frames_drawn() > 0;
+}
 
 // Render target changes (window resize, 2D/3D switch) take effect once the
 // wanted size has been stable this many frames, so a window drag does not
@@ -258,6 +267,13 @@ bool DisplayXRInterface::_initialize() {
 		teardown();
 		return false;
 	}
+	if (is_game_showing()) {
+		// Making the session takes a while, and the child window is empty
+		// until the runtime presents the first frames.
+		overlay.show_covered();
+	} else {
+		overlay.show();
+	}
 
 #ifdef _WIN32
 	if (!session.create_session_d3d12(d3d_device, d3d_queue, overlay.get_hwnd())) {
@@ -266,6 +282,7 @@ bool DisplayXRInterface::_initialize() {
 	}
 #endif
 	features.attach(&session, &frame_views, feature_extensions);
+	begin_flat_start();
 
 	add_rig_tracker(StringName("head"));
 	// Hands and controllers: action set, bindings, attach, trackers.
@@ -301,6 +318,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 
 	openxr_module = true;
 	initialized = true;
+	begin_flat_start();
 	p_extension->interface_started();
 	if (p_extension->get_session().is_session_running()) {
 		// Godot's session ran before the interface started: its start event
@@ -312,6 +330,17 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 	}
 	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ", plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
+}
+
+void DisplayXRInterface::begin_flat_start() {
+	if (!is_game_showing()) {
+		return; // no 2D picture to ease from
+	}
+	mode_switch.snap(0.0f);
+	start_hold_frames = START_HOLD_FRAMES;
+	// The last rig, flat, until the rig node sends its own: a script that
+	// starts the interface itself renders a frame first.
+	apply_rig();
 }
 
 void DisplayXRInterface::add_rig_tracker(const StringName &p_name) {
@@ -448,6 +477,7 @@ void DisplayXRInterface::teardown() {
 	mode_switch_ticks_usec = 0;
 	restored_usec = 0;
 	minimized_seen = false;
+	start_hold_frames = 0;
 	mode_requested = -1;
 	rig_tracker_name = StringName("head");
 	queued_display_mode = -1;
@@ -819,6 +849,10 @@ void DisplayXRInterface::update_mode_switch() {
 		minimized_seen = false;
 		restored_usec = now;
 	}
+	if (start_hold_frames > 0 && is_session_running() && active_views().is_valid()) {
+		start_hold_frames--;
+		restored_usec = now;
+	}
 	if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
 		restored_usec = 0;
 	}
@@ -827,8 +861,9 @@ void DisplayXRInterface::update_mode_switch() {
 		// the canvas centre, as the switch to 2D leaves it), and while the
 		// window is minimized (the runtime drops the lens and, unreported,
 		// restores it on the next frame shown), 1 in 3D, eased in; after a
-		// restore, once RESTORE_HOLD_USEC have passed.
-		if (!is_display_3d() || minimized || restored_usec) {
+		// restore or a start over a 2D picture, once RESTORE_HOLD_USEC have
+		// passed.
+		if (!is_display_3d() || minimized || restored_usec || start_hold_frames > 0) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}
@@ -1036,6 +1071,9 @@ void DisplayXRInterface::_process() {
 		return;
 	}
 	update_mode_switch();
+	if (mode_switch.get_factor() != rig_factor) {
+		apply_rig(); // also with no rig node, which sends its rig every frame
+	}
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -1171,7 +1209,11 @@ void DisplayXRInterface::_end_frame() {
 	frame_layers.push_back((const XrCompositionLayerBaseHeader *)&layer);
 	frame_layers.insert(frame_layers.end(), window_layers.get_layers(), window_layers.get_layers() + window_layers.get_count());
 	if (session.end_frame(frame_layers.data(), (uint32_t)frame_layers.size())) {
-		if (frames_submitted++ == 0) {
+		frames_submitted++;
+		if (frames_submitted == 2) {
+			overlay.uncover(); // the runtime has had the first one to present
+		}
+		if (frames_submitted == 1) {
 			dxr::log_info("first frame submitted (", render_size.x, " x ", render_size.y, ", ", (int64_t)view_count, " view(s)).");
 		}
 	}
@@ -1282,12 +1324,17 @@ void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSourc
 }
 
 void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
-	rig = p_rig;
+	rig_unscaled = p_rig;
+	apply_rig();
+}
+
+void DisplayXRInterface::apply_rig() {
 	// The smooth 2D/3D switch ramps the disparity, and the views' centre to
 	// the canvas centre, where 2D frames them.
-	const float factor = mode_switch.get_factor();
-	rig.ipd_factor *= factor;
-	rig.parallax_factor *= factor;
+	rig_factor = mode_switch.get_factor();
+	rig = rig_unscaled;
+	rig.ipd_factor *= rig_factor;
+	rig.parallax_factor *= rig_factor;
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		ext->set_rig(rig);
 	}

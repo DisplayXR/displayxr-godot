@@ -70,6 +70,7 @@ public:
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_state_stopping() override;
+	void _on_state_loss_pending() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
@@ -147,6 +148,10 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
+	// The child window shows covered since interface_started(), until Godot
+	// submits the first frame with an XR viewport in it.
+	bool overlay_covered = false;
+	bool xr_viewport_drawn = false; // since then
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

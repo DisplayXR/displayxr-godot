@@ -54,13 +54,30 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 }
 
 void DisplayXROpenXRExtension::interface_started() {
+	[[maybe_unused]] const bool hide_pending = overlay_hide_frames > 0;
 	overlay_hide_frames = 0;
-	if (is_active()) {
+	if (!is_active()) {
+		return;
+	}
+	if (session.is_session_running()) {
+#ifndef _WIN32
+		if (hide_pending) {
+			hide_overlay_now(); // stopped just now, and still shown
+		}
+#endif
+		// The child window may hold a 3D frame from before the interface last
+		// stopped, and the first new one takes a while (Godot rebuilds the
+		// render target): until then the game's 2D image stays.
+		overlay.show_covered();
+		overlay_covered = true;
+		xr_viewport_drawn = false;
+	} else {
 		overlay.show();
 	}
 }
 
 void DisplayXROpenXRExtension::interface_stopped() {
+	overlay_covered = false;
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
@@ -74,6 +91,7 @@ void DisplayXROpenXRExtension::interface_stopped() {
 
 void DisplayXROpenXRExtension::hide_overlay_now() {
 	overlay_hide_frames = 0;
+	overlay_covered = false;
 #if defined(__linux__) && !defined(__ANDROID__)
 	const bool wayland_shown = overlay.is_wayland() && !overlay.is_wayland_hidden();
 #endif
@@ -461,6 +479,7 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
+	xr_viewport_drawn = true;
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
@@ -485,6 +504,12 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	// and before xrEndFrame, which needs the images released. It may ask more
 	// than once a frame; release() is then a no-op.
 	window_layers.release();
+	if (overlay_covered && xr_viewport_drawn) {
+		// Godot has just presented this frame, and from now on the game window
+		// holds the mirror of the left view (interface_stopped()).
+		overlay_covered = false;
+		overlay.uncover();
+	}
 	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
 
@@ -536,6 +561,13 @@ void DisplayXROpenXRExtension::_on_state_stopping() {
 	}
 }
 
+void DisplayXROpenXRExtension::_on_state_loss_pending() {
+	// Nor here, and _on_process() may not run again to count them.
+	if (overlay_hide_frames > 0) {
+		hide_overlay_now();
+	}
+}
+
 bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 	if (session.get_instance() == XR_NULL_HANDLE || !p_event) {
 		return false;
@@ -569,6 +601,15 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 #endif
 	// After xrWaitFrame: the predicted display time is this frame's.
+#ifndef _WIN32
+	// The covered child window is hidden here (show_covered()). A runtime
+	// that renders nothing for a hidden window would never bring the frame
+	// that uncovers it.
+	if (overlay_covered && !get_openxr_api()->can_render()) {
+		overlay_covered = false;
+		overlay.uncover();
+	}
+#endif
 	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
 		hide_overlay_now();
 	}
