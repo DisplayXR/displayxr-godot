@@ -28,7 +28,7 @@ var captured_modes := PackedStringArray()
 var pick_point := Vector2()
 var ran_when_running := false
 var pick_clicks := 0
-var click_frame := -1
+var click_tick := -1 # physics tick to click after; -1 = no click pending
 var first_visible := Vector2()
 var first_window := Vector2i()
 var restart := RESTART_NONE
@@ -150,8 +150,10 @@ func print_pick_state() -> void:
 
 
 func click_pick_target() -> void:
-	# Frames later than the body: it is in the physics space by now. Sent in
-	# window pixels, as the mouse does, at the window's centre.
+	# After a physics tick, which put the body into the physics space (two
+	# frames can be less than one tick), and before the switch back to 3D moves
+	# the views. Sent in window pixels, as the mouse does, at the window's
+	# centre.
 	var at := Vector2(get_window().size) * 0.5
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
@@ -269,7 +271,8 @@ func _process(_delta: float) -> void:
 		if xr.get_display_info().get("can_capture_atlas", false) and not mode in captured_modes:
 			captured_modes.append(mode)
 			capture(mode)
-	if frame == click_frame:
+	if click_tick >= 0 and Engine.get_physics_frames() > click_tick:
+		click_tick = -1
 		click_pick_target()
 	if frame % wait_frames != 0:
 		return
@@ -316,7 +319,7 @@ func _process(_delta: float) -> void:
 		check_once()
 	elif switches == 1:
 		add_pick_target()
-		click_frame = frame + 2
+		click_tick = Engine.get_physics_frames()
 	elif switches == 2:
 		if pick_clicks != 1:
 			failures.append("%d click(s) reached the picking target, 1 expected" % pick_clicks)
