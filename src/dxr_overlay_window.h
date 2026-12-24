@@ -48,16 +48,17 @@ public:
 	void show();
 	void hide();
 
-	// Windows: the child window counts as shown, so the runtime presents into
-	// it, but the game's own image shows until uncover(). For a start over
-	// that image: the child is empty then, or holds the last frame from before
-	// it was hidden.
+	// For a start over the game's own image: that image stays until
+	// uncover(), as the child window is empty then, or holds the last frame
+	// from before it was hidden. On Windows the child window counts as shown
+	// meanwhile, so the runtime presents into it and turns the lens on.
+	// Elsewhere it stays hidden.
 #ifdef _WIN32
 	void show_covered();
 	void uncover();
 #else
-	void show_covered() { show(); }
-	void uncover() {}
+	void show_covered() {}
+	void uncover() { show(); }
 #endif
 
 	void destroy();

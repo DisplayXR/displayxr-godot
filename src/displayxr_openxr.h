@@ -69,6 +69,7 @@ public:
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_state_stopping() override;
+	void _on_state_loss_pending() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;

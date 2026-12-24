@@ -340,7 +340,7 @@ void DisplayXRInterface::begin_flat_start() {
 	start_hold_frames = START_HOLD_FRAMES;
 	// The last rig, flat, until the rig node sends its own: a script that
 	// starts the interface itself renders a frame first.
-	set_rig(rig);
+	apply_rig();
 }
 
 void DisplayXRInterface::add_rig_tracker(const StringName &p_name) {
@@ -1022,6 +1022,9 @@ void DisplayXRInterface::_process() {
 		return;
 	}
 	update_mode_switch();
+	if (mode_switch.get_factor() != rig_factor) {
+		apply_rig(); // also with no rig node, which sends its rig every frame
+	}
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -1272,12 +1275,17 @@ void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSourc
 }
 
 void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
-	rig = p_rig;
+	rig_unscaled = p_rig;
+	apply_rig();
+}
+
+void DisplayXRInterface::apply_rig() {
 	// The smooth 2D/3D switch ramps the disparity, and the views' centre to
 	// the canvas centre, where 2D frames them.
-	const float factor = mode_switch.get_factor();
-	rig.ipd_factor *= factor;
-	rig.parallax_factor *= factor;
+	rig_factor = mode_switch.get_factor();
+	rig = rig_unscaled;
+	rig.ipd_factor *= rig_factor;
+	rig.parallax_factor *= rig_factor;
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		ext->set_rig(rig);
 	}

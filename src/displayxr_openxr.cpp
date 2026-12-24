@@ -50,11 +50,17 @@ bool DisplayXROpenXRExtension::is_in_use() const {
 }
 
 void DisplayXROpenXRExtension::interface_started() {
+	[[maybe_unused]] const bool hide_pending = overlay_hide_frames > 0;
 	overlay_hide_frames = 0;
 	if (!is_active()) {
 		return;
 	}
 	if (session.is_session_running()) {
+#ifndef _WIN32
+		if (hide_pending) {
+			hide_overlay_now(); // stopped just now, and still shown
+		}
+#endif
 		// The child window may hold a 3D frame from before the interface last
 		// stopped, and the first new one takes a while (Godot rebuilds the
 		// render target): until then the game's 2D image stays.
@@ -380,6 +386,13 @@ void DisplayXROpenXRExtension::_on_state_stopping() {
 	}
 }
 
+void DisplayXROpenXRExtension::_on_state_loss_pending() {
+	// Nor here, and _on_process() may not run again to count them.
+	if (overlay_hide_frames > 0) {
+		hide_overlay_now();
+	}
+}
+
 bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 	if (session.get_instance() == XR_NULL_HANDLE || !p_event) {
 		return false;
@@ -407,6 +420,15 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 
 void DisplayXROpenXRExtension::_on_process() {
 	// After xrWaitFrame: the predicted display time is this frame's.
+#ifndef _WIN32
+	// The covered child window is hidden here (show_covered()). A runtime
+	// that renders nothing for a hidden window would never bring the frame
+	// that uncovers it.
+	if (overlay_covered && !get_openxr_api()->can_render()) {
+		overlay_covered = false;
+		overlay.uncover();
+	}
+#endif
 	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
 		overlay.hide();
 	}

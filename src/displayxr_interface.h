@@ -235,6 +235,8 @@ private:
 	void begin_flat_start();
 	// Advances the smooth 2D/3D switch (real time) and sends its request.
 	void update_mode_switch();
+	// Puts the switch's factor into the rig the views are located with.
+	void apply_rig();
 	// While the main window renders XR, Godot sizes its viewport to the
 	// render target without a stretch, but mouse events stay in window
 	// pixels. A global canvas transform of window / render target brings
@@ -369,7 +371,9 @@ private:
 	uint32_t failed_views = 0;
 
 	// This frame.
-	dxr::RigParams rig;
+	dxr::RigParams rig_unscaled; // as set_rig() got it
+	dxr::RigParams rig; // with the 2D/3D switch's factor in it
+	float rig_factor = 1.0f; // that factor
 	dxr::FrameViews frame_views;
 	bool rendered = false;
 	bool signalled_eye_tracking = false;
