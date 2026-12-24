@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Linux: the plugin loads the system's libstdc++ into the global scope at
-  start, before Godot's OpenXR module loads the runtime, so a runtime display
-  plug-in that writes to C++ streams while it loads no longer crashes the
-  game (`DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1` turns it off).
+- Linux: the game no longer crashes while Godot's OpenXR module loads the
+  runtime. The plugin exported the libstdc++ it carries, and glibc then shared
+  its locale ids with the system's libstdc++, which arrives with the runtime:
+  a runtime library that wrote a number to a C++ stream called into the wrong
+  object. The Linux library now exports its entry point only, and CI checks
+  it. (With 0.1.0, start the game with `LD_PRELOAD=libstdc++.so.6`.)
 - README: Linux offers Vulkan only (no OpenGL binding in the runtime); under
   Wayland and on Android, where the runtime opens its own window, the display
   zone, Local2D layers and the depth cursor follow the game window's pixels,
@@ -13,7 +15,7 @@
 - The features test skips the zone's render size check and the depth cursor
   checks when the runtime has its own window, and says so.
 
-## 0.1.0
+## [0.1.0] - 2026-12-18
 
 First version.
 

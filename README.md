@@ -870,13 +870,6 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
   the Compatibility renderer DisplayXR does not start and the game runs in 2D.
   Use Forward+ or Mobile.
-- On Linux the plugin loads the system's libstdc++ into the process's global
-  scope at start, before Godot's OpenXR module loads the runtime
-  (`DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1` turns this off). Godot's official
-  Linux builds link libstdc++ statically, and a runtime display plug-in whose
-  library writes to C++ streams while it loads crashed the game when the
-  system's libstdc++ first arrived with the runtime. If it still does, start
-  the game with `LD_PRELOAD=libstdc++.so.6`.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session

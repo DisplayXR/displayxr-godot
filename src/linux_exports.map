@@ -1,0 +1,7 @@
+/* What the Linux library exports: its entry point only (SConstruct). */
+{
+global:
+	displayxr_library_init;
+local:
+	*;
+};
