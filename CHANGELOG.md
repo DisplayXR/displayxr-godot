@@ -21,8 +21,8 @@
   Godot's V-Sync is mailbox: the runtime's surface covers Godot's, which then
   gets no frame callbacks. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns it off.
 - README: Linux offers Vulkan only (no OpenGL binding in the runtime); on
-  Android, where the runtime opens its own view, the display zone, Local2D
-  layers and the depth cursor follow the game window's pixels.
+  Android, where the runtime opens its own view, the display zone and the
+  depth cursor follow the game window's pixels.
 - `get_display_info()` has a `window` key: `"game"` when the runtime
   presents into the game window, `"runtime"` when it shows the 3D image in a
   window of its own (also before DisplayXR has a session).
