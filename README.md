@@ -888,12 +888,12 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   the runtime opens its own window as before (the game window then stays as
   it is).
 - Where the runtime opens its own window (Android, and Wayland with the
-  sub-surface off or a runtime without the extension), the display zone,
-  Local2D layers and the depth cursor are placed in the game window's pixels,
-  not in that window's, and the render target is not fitted to it. Under
-  Wayland, keys typed while the runtime's window has the focus go to the
-  runtime (its keyboard device switches 2D/3D, for one), not to the game:
-  keep the game window focused. On X11 (`--display-driver x11`, XWayland in a
+  sub-surface off or a runtime without the extension), the display zone, the
+  depth cursor and, under Wayland, Local2D layers are placed in the game
+  window's pixels, not in that window's, and the render target is not fitted
+  to it. Under Wayland, keys typed while the runtime's window has the focus go
+  to the runtime (its keyboard device switches 2D/3D, for one), not to the
+  game: keep the game window focused. On X11 (`--display-driver x11`, XWayland in a
   Wayland desktop) the 3D image goes into the game window.
 - On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
   the Compatibility renderer DisplayXR does not start and the game runs in 2D.
