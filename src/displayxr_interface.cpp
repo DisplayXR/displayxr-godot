@@ -50,6 +50,9 @@ constexpr uint64_t RESTORE_HOLD_USEC = 300000;
 // first, which can take 0.1 s or more.
 constexpr int START_HOLD_FRAMES = 2;
 
+// Wayland: mailbox V-Sync that held this many frames was there to hold.
+constexpr int VSYNC_HELD_FRAMES = 10;
+
 // The game already shows its own image, in 2D: not so while it launches.
 bool is_game_showing() {
 	return Engine::get_singleton()->get_frames_drawn() > 0;
@@ -374,15 +377,18 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 	}
 	if (p_running && !vsync_changed && (wayland_weave || get_setting_bool(SETTING_DISABLE_VSYNC, true))) {
 		previous_vsync = ds->window_get_vsync_mode(0);
+		vsync_for_wayland_weave = wayland_weave; // also if mailbox is the game's own: kept so
+		vsync_mailbox_frames = 0;
 		if (previous_vsync != session_mode) {
 			ds->window_set_vsync_mode(session_mode, 0);
 			vsync_changed = true;
-			vsync_for_wayland_weave = wayland_weave;
 			if (wayland_weave) {
 				dxr::log_info("Wayland: V-Sync is mailbox while the session runs (the 3D image covers the game window's own surface).");
 			}
 		}
-	} else if (!p_running && vsync_changed) {
+	} else if (!p_running && !vsync_changed) {
+		vsync_for_wayland_weave = false;
+	} else if (!p_running) {
 #if defined(__linux__) && !defined(__ANDROID__)
 		// The game's own mode can wait for frame callbacks: not while the
 		// sub-surface's last frame still covers the window. The wrapper calls
@@ -398,6 +404,29 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 		vsync_for_wayland_weave = false;
 		vsync_restore_deferred = false;
 	}
+}
+
+void DisplayXRInterface::keep_wayland_vsync() {
+	// A game that sets its V-Sync while the session runs (an options menu)
+	// would wait for frame callbacks that do not come (above): its choice is
+	// kept for the end of the session, and mailbox stays until then.
+	if (!vsync_for_wayland_weave || vsync_restore_deferred) {
+		return;
+	}
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const DisplayServer::VSyncMode mode = ds->window_get_vsync_mode(0);
+	if (mode == DisplayServer::VSYNC_MAILBOX) {
+		vsync_mailbox_frames = std::min(vsync_mailbox_frames + 1, VSYNC_HELD_FRAMES);
+		return;
+	}
+	if (mode == DisplayServer::VSYNC_ENABLED && vsync_mailbox_frames < VSYNC_HELD_FRAMES) {
+		return; // Godot itself falls back to it at once where there is no mailbox
+	}
+	previous_vsync = mode;
+	ds->window_set_vsync_mode(DisplayServer::VSYNC_MAILBOX, 0);
+	vsync_changed = true;
+	vsync_mailbox_frames = 0;
+	dxr::log_info("Wayland: the game's new V-Sync mode applies when DisplayXR stops; it is mailbox until then.");
 }
 
 void DisplayXRInterface::restore_vsync_if_uncovered() {
@@ -833,6 +862,24 @@ void DisplayXRInterface::apply_queued_requests() {
 	}
 }
 
+bool DisplayXRInterface::is_game_window_minimized() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds) {
+		return false;
+	}
+#if defined(__linux__) && !defined(__ANDROID__)
+	// Under Wayland window_can_draw() is false one second after the last frame
+	// callback, and the 3D image over the game window stops those: it says
+	// nothing there. (Godot knows of a minimize only when the game minimized
+	// itself: xdg-shell does not tell.)
+	static const bool wayland = ds->get_name() == "Wayland";
+	if (wayland) {
+		return ds->window_get_mode(DisplayServer::MAIN_WINDOW_ID) == DisplayServer::WINDOW_MODE_MINIMIZED;
+	}
+#endif
+	return !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+}
+
 void DisplayXRInterface::update_mode_switch() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
@@ -841,8 +888,7 @@ void DisplayXRInterface::update_mode_switch() {
 	// switch or while a request waits for the runtime (a request made while
 	// minimized waits until the window shows again), so that a restore is
 	// never missed.
-	DisplayServer *ds = DisplayServer::get_singleton();
-	const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+	const bool minimized = is_game_window_minimized();
 	if (minimized) {
 		minimized_seen = true;
 	} else if (minimized_seen) {
@@ -1074,6 +1120,7 @@ void DisplayXRInterface::_process() {
 	if (mode_switch.get_factor() != rig_factor) {
 		apply_rig(); // also with no rig node, which sends its rig every frame
 	}
+	keep_wayland_vsync();
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.

@@ -679,8 +679,13 @@ void arm_wayland_window_capture() {
 	if (installed) {
 		return;
 	}
+	// The path as the library was loaded can be relative (a game exported into
+	// the project's folder and started from there).
 	Dl_info self = {};
-	if (!dladdr((void *)&dxr_godot_vkNegotiateLoaderLayerInterfaceVersion, &self) || !self.dli_fname || self.dli_fname[0] != '/') {
+	char *resolved = dladdr((void *)&dxr_godot_vkNegotiateLoaderLayerInterfaceVersion, &self) && self.dli_fname ? realpath(self.dli_fname, nullptr) : nullptr;
+	const std::string library_path = resolved ? resolved : "";
+	free(resolved);
+	if (library_path.empty()) {
 		log_warn("Wayland: could not find this library's path; the runtime opens its own window.");
 		return;
 	}
@@ -700,11 +705,11 @@ void arm_wayland_window_capture() {
 	}
 	// The path goes into JSON: escape what JSON requires.
 	std::string library;
-	for (const char *c = self.dli_fname; *c; c++) {
-		if (*c == '"' || *c == '\\') {
+	for (const char c : library_path) {
+		if (c == '"' || c == '\\') {
 			library += '\\';
 		}
-		library += *c;
+		library += c;
 	}
 	fprintf(file,
 			"{\n"

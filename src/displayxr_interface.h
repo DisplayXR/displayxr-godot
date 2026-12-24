@@ -116,6 +116,8 @@ public:
 	Dictionary get_display_info() const;
 	// The runtime presents into the game window, not into a window of its own.
 	bool shows_in_game_window() const;
+	// The game window is minimized (what Godot knows of it): it cannot draw.
+	static bool is_game_window_minimized();
 	// Puts the game's V-Sync back once the Wayland sub-surface no longer
 	// covers the game window, if the session's end left it for then.
 	void restore_vsync_if_uncovered();
@@ -302,6 +304,8 @@ private:
 	bool vsync_changed = false;
 	bool vsync_for_wayland_weave = false; // changed for the Wayland sub-surface
 	bool vsync_restore_deferred = false; // the session ended while the sub-surface covered the window
+	int vsync_mailbox_frames = 0; // frames mailbox has held since it was set
+	void keep_wayland_vsync();
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED;
 	// When the runtime stopped the plugin's own session (ticks, ms), -1 while

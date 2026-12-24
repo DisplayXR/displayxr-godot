@@ -347,14 +347,22 @@ the surface's size), as in the Unity plugin:
 - **Hiding.** Mutter sends no frame callbacks to a surface that is unmapped or
   fully covered, and a runtime that presents in FIFO mode would then wait and
   hold up Godot. So a hidden sub-surface stays mapped, above the game, with a
-  viewport of one pixel, which applies at the runtime's next present. After a
-  lost session whose runtime no longer presents, it is unmapped one second
-  after the hide (`check_wayland_hide()`); after a destroyed session it is
-  destroyed (`drop_wayland_weave()`).
+  viewport of one pixel, which applies at the runtime's next present (the
+  plugin commits it for a runtime that presents nothing). The runtime cannot
+  see that the sub-surface is hidden, so the plugin turns the lens off and on
+  with it (`set_wayland_lens()`). After a lost session whose runtime no longer
+  presents, it is unmapped one second after the hide (`check_wayland_hide()`);
+  after a destroyed session it is destroyed (`drop_wayland_weave()`).
 - **V-Sync.** While the sub-surface covers the window, Godot's own surface
   gets no frame callbacks either: `set_vsync_for_session()` sets Godot's
   V-Sync to mailbox for the session, and the game's mode comes back once the
-  window is uncovered.
+  window is uncovered. Without callbacks `DisplayServer.window_can_draw()` is
+  false after a second, so the plugin does not take that for a minimized
+  window there (`is_game_window_minimized()`).
+- **Known risk.** The hidden pixel is at the window's top-left. While
+  DisplayXR is stopped, a window over that corner, or the corner outside the
+  screens, stops its frame callbacks too: a runtime whose driver waits for
+  them would hold up the game.
 
 On macOS the child is an `NSView` with its own `CAMetalLayer` (set before
 `wantsLayer`, so the runtime takes the layer as it is), added over the content

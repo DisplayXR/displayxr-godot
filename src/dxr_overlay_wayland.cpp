@@ -22,7 +22,8 @@
 //    and on a lower-scale panel the compositor resamples the weave.
 // It stays mapped, and above the game window, while the runtime may present
 // into it: hidden, its viewport is one pixel, which applies at the runtime's
-// next present (the runtime repaints while its session lives). A surface that
+// next present (the runtime repaints while its session lives; for one that
+// does not, the plugin commits it: commit_wayland_hide()). A surface that
 // is unmapped, or fully covered (below an opaque game window), gets no frame
 // callbacks from the compositor (Mutter culls it), and a runtime presenting
 // into it in FIFO mode would wait for one: Godot would freeze. A hide asks for
@@ -623,6 +624,7 @@ bool OverlayWindow::create_in_wayland_window() {
 	uint32_t device_h = 0;
 	wayland_game_window_size(device_w, device_h);
 	weave.hidden = true;
+	weave.hide_landed = true; // it never covered the game window
 	set_destination(1, 1);
 	weave.probe_buffer = make_probe_buffer();
 	if (weave.probe_buffer) {
@@ -727,6 +729,17 @@ bool OverlayWindow::wayland_hide_landed() const {
 
 bool OverlayWindow::wayland_covers_window() const {
 	return wl_surface_ && (!weave.hidden || (!weave.hide_landed && !weave.unmapped));
+}
+
+void OverlayWindow::commit_wayland_hide() {
+	if (!wl_surface_ || !weave.hidden || weave.hide_landed || weave.unmapped) {
+		return;
+	}
+	// Otherwise only the runtime commits on the surface: its Vulkan driver's
+	// attach and commit are not to be split. A runtime that has presented
+	// nothing since the hide is not in the middle of one.
+	wl.proxy_marshal_flags(weave.surface, 6, nullptr, wl.proxy_get_version(weave.surface), 0); // commit
+	wl.display_flush(weave.display);
 }
 
 void OverlayWindow::unmap_wayland() {

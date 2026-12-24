@@ -72,8 +72,23 @@ void DisplayXROpenXRExtension::interface_started() {
 		overlay_covered = true;
 		xr_viewport_drawn = false;
 	} else {
-		overlay.show();
+		show_overlay();
 	}
+}
+
+void DisplayXROpenXRExtension::show_overlay() {
+	overlay.show();
+#if defined(__linux__) && !defined(__ANDROID__)
+	set_wayland_lens(true);
+#endif
+}
+
+void DisplayXROpenXRExtension::uncover_overlay() {
+	overlay_covered = false;
+	overlay.uncover();
+#if defined(__linux__) && !defined(__ANDROID__)
+	set_wayland_lens(true);
+#endif
 }
 
 void DisplayXROpenXRExtension::interface_stopped() {
@@ -99,6 +114,7 @@ void DisplayXROpenXRExtension::hide_overlay_now() {
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (wayland_shown) {
 		watch_wayland_hide();
+		set_wayland_lens(false);
 	}
 #endif
 }
@@ -293,6 +309,7 @@ uint64_t DisplayXROpenXRExtension::_set_session_create_and_get_next_pointer(void
 void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 #if defined(__linux__) && !defined(__ANDROID__)
 	session_serial++;
+	wayland_lens_off = false; // the last session's
 #endif
 	if (session.get_instance() == XR_NULL_HANDLE) {
 		return;
@@ -313,7 +330,7 @@ void DisplayXROpenXRExtension::_on_session_created(uint64_t p_session) {
 	window_placed = dxr::WINDOW_NOT_PLACED;
 	frame_views.clear();
 	if (is_in_use()) {
-		overlay.show(); // a new session under a running interface
+		show_overlay(); // a new session under a running interface
 	}
 	start_window_layers();
 	features.attach(&session, &frame_views, feature_extensions);
@@ -387,6 +404,8 @@ void DisplayXROpenXRExtension::watch_wayland_hide() {
 	wayland_watch_since = Time::get_singleton()->get_ticks_usec();
 	wayland_watch_serial = session_serial;
 	wayland_watching = true;
+	wayland_hide_since = wayland_watch_since;
+	wayland_hide_committed = false;
 	const Callable check = callable_mp(this, &DisplayXROpenXRExtension::check_wayland_hide);
 	if (!tree->is_connected("process_frame", check)) {
 		tree->connect("process_frame", check);
@@ -398,6 +417,10 @@ void DisplayXROpenXRExtension::check_wayland_hide() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	// Shown again, or gone (a new session, the drop).
 	bool done = wayland_watch_serial != session_serial || !overlay.is_wayland_hidden() || !overlay.wayland_covers_window();
+	if (!done && !session.is_lost() && !wayland_hide_committed && now - wayland_hide_since >= WAYLAND_HIDE_COMMIT_USEC) {
+		wayland_hide_committed = true;
+		overlay.commit_wayland_hide();
+	}
 	if (!done && session.is_lost()) {
 		if (DisplayServer::get_singleton()->window_get_mode(0) == DisplayServer::WINDOW_MODE_MINIMIZED) {
 			// No frame callbacks then. (Godot knows of a minimize only when
@@ -418,6 +441,24 @@ void DisplayXROpenXRExtension::check_wayland_hide() {
 		}
 	}
 }
+
+void DisplayXROpenXRExtension::set_wayland_lens(bool p_on) {
+	// On Windows and X11 the runtime sees the child window go and turns the
+	// lens off until it is back. It cannot see that the sub-surface shrank to
+	// one pixel, and the game's 2D image would sit behind the 3D lens.
+	const dxr::RenderingMode *mode = session.get_active_mode();
+	if (p_on ? !wayland_lens_off : (!mode || !mode->hardware_3d)) {
+		return; // not turned off here, or in a 2D mode anyway
+	}
+	if (!p_on) {
+		wayland_lens_off = session.request_hardware_mode(false);
+		return;
+	}
+	wayland_lens_off = false;
+	if (mode && mode->hardware_3d) {
+		session.request_hardware_mode(true);
+	}
+}
 #endif
 
 void DisplayXROpenXRExtension::start_window_layers() {
@@ -425,7 +466,11 @@ void DisplayXROpenXRExtension::start_window_layers() {
 	// layer providers only before the session runs; the graphics API is read
 	// on the first frame (the RenderingServer singleton is not reachable from
 	// an extension yet).
-	if (!ext_window_binding) {
+	bool window_bound = ext_window_binding;
+#if defined(__linux__) && !defined(__ANDROID__)
+	window_bound = window_bound || ext_wayland_binding;
+#endif
+	if (!window_bound) {
 		return;
 	}
 	get_openxr_api()->register_composition_layer_provider(this);
@@ -507,8 +552,7 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	if (overlay_covered && xr_viewport_drawn) {
 		// Godot has just presented this frame, and from now on the game window
 		// holds the mirror of the left view (interface_stopped()).
-		overlay_covered = false;
-		overlay.uncover();
+		uncover_overlay();
 	}
 	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
@@ -606,8 +650,7 @@ void DisplayXROpenXRExtension::_on_process() {
 	// that renders nothing for a hidden window would never bring the frame
 	// that uncovers it.
 	if (overlay_covered && !get_openxr_api()->can_render()) {
-		overlay_covered = false;
-		overlay.uncover();
+		uncover_overlay();
 	}
 #endif
 	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {

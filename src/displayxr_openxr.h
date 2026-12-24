@@ -148,6 +148,8 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
+	void show_overlay();
+	void uncover_overlay();
 	// The child window shows covered since interface_started(), until Godot
 	// submits the first frame with an XR viewport in it.
 	bool overlay_covered = false;
@@ -173,8 +175,15 @@ private:
 	uint64_t wayland_watch_since = 0; // Time ticks, usec
 	uint64_t wayland_watch_serial = 0;
 	bool wayland_watching = false;
+	// A runtime that presents nothing for frames without layers (one with no
+	// repaint thread) never takes the hide: the plugin commits it then, once.
+	static constexpr uint64_t WAYLAND_HIDE_COMMIT_USEC = 300000;
+	uint64_t wayland_hide_since = 0; // Time ticks, usec
+	bool wayland_hide_committed = false;
 	void watch_wayland_hide();
 	void check_wayland_hide();
+	bool wayland_lens_off = false; // turned off with the hide
+	void set_wayland_lens(bool p_on);
 	// "the runtime presents at" is said once the size has held a while (not
 	// every frame of a resize).
 	static constexpr int WAYLAND_LOG_QUIET_FRAMES = 30;

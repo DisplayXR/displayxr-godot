@@ -108,6 +108,9 @@ public:
 	bool is_wayland_hidden() const;
 	bool wayland_hide_landed() const;
 	void unmap_wayland();
+	// Wayland: applies a hide the runtime has not presented since, for one
+	// that presents nothing.
+	void commit_wayland_hide();
 	// Wayland: the sub-surface's last frame may still cover the game window
 	// (shown, or hidden with neither the hide landed nor the sub-surface
 	// unmapped).
