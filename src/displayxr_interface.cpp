@@ -380,6 +380,7 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 		previous_vsync = ds->window_get_vsync_mode(0);
 		vsync_for_wayland_weave = wayland_weave; // also if mailbox is the game's own: kept so
 		vsync_mailbox_frames = 0;
+		vsync_mailbox_held = false;
 		vsync_retries = 0;
 		vsync_game_enabled = false;
 		if (previous_vsync != session_mode) {
@@ -419,13 +420,16 @@ void DisplayXRInterface::keep_wayland_vsync() {
 	DisplayServer *ds = DisplayServer::get_singleton();
 	const DisplayServer::VSyncMode mode = ds->window_get_vsync_mode(0);
 	if (mode == DisplayServer::VSYNC_MAILBOX) {
-		if (vsync_mailbox_frames < VSYNC_HELD_FRAMES && ++vsync_mailbox_frames == VSYNC_HELD_FRAMES && vsync_game_enabled) {
-			previous_vsync = DisplayServer::VSYNC_ENABLED;
-			vsync_game_enabled = false;
+		if (vsync_mailbox_frames < VSYNC_HELD_FRAMES && ++vsync_mailbox_frames == VSYNC_HELD_FRAMES) {
+			vsync_mailbox_held = true;
+			if (vsync_game_enabled) {
+				previous_vsync = DisplayServer::VSYNC_ENABLED;
+				vsync_game_enabled = false;
+			}
 		}
 		return;
 	}
-	if (mode == DisplayServer::VSYNC_ENABLED && vsync_mailbox_frames < VSYNC_HELD_FRAMES) {
+	if (mode == DisplayServer::VSYNC_ENABLED && !vsync_mailbox_held) {
 		// Set by the game, or by Godot, which falls back to it at once where
 		// there is no mailbox: then trying again does not help.
 		if (vsync_retries >= VSYNC_MAX_RETRIES) {

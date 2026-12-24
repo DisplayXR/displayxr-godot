@@ -897,7 +897,8 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   Wayland desktop) the 3D image goes into the game window.
 - On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
   the Compatibility renderer DisplayXR does not start and the game runs in 2D.
-  Use Forward+ or Mobile.
+  Use Forward+ or Mobile. The released Linux library needs glibc 2.34 or later
+  (Ubuntu 22.04, Debian 12).
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session

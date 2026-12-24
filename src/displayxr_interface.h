@@ -305,7 +305,8 @@ private:
 	bool vsync_for_wayland_weave = false; // changed for the Wayland sub-surface
 	bool vsync_restore_deferred = false; // the session ended while the sub-surface covered the window
 	int vsync_mailbox_frames = 0; // frames mailbox has held since it was set
-	int vsync_retries = 0; // times it was set again although it had not held
+	bool vsync_mailbox_held = false; // it held once in this session: the driver has it
+	int vsync_retries = 0; // times it was set again before it ever held
 	bool vsync_game_enabled = false; // V-Sync on was seen then: the game's choice if mailbox holds now
 	void keep_wayland_vsync();
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
