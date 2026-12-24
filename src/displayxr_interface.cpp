@@ -12,7 +12,6 @@
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
-#include <godot_cpp/classes/open_xrapi_extension.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -287,14 +286,17 @@ bool DisplayXRInterface::_initialize() {
 }
 
 bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p_extension) {
-	if (!OpenXRAPIExtension::openxr_is_enabled(false)) { // on Android the wrapper is there anyway
-		dxr::log_warn("Godot's OpenXR module is off: turn on Project Settings > XR > OpenXR > Enabled. Continuing in 2D.");
-		return false;
-	}
 	XRServer *xr_server = XRServer::get_singleton();
 	Ref<XRInterface> openxr = xr_server->find_interface("OpenXR");
 	if (openxr.is_null() || !openxr->is_initialized() || !p_extension->is_active()) {
-		dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
+		// On Android the wrapper is there with the module off too. The setting
+		// is read, not OpenXRAPIExtension::openxr_is_enabled(): that says off,
+		// with an engine error, when OpenXR could not start.
+		if (dxr::xr_mode_argument() != 1 && !(bool)dxr::get_setting_with_override("xr/openxr/enabled", false)) {
+			dxr::log_warn("Godot's OpenXR module is off: turn on Project Settings > XR > OpenXR > Enabled. Continuing in 2D.");
+		} else {
+			dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
+		}
 		return false;
 	}
 
