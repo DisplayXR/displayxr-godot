@@ -450,7 +450,7 @@ func _ready() -> void:
 | `atlas_saved(path)` | `capture_atlas()` was accepted; the runtime writes the file at its next frame. |
 | `atlas_capture_failed(message)` | `capture_atlas()` could not start. |
 | `session_stopped` | The runtime stopped the session. On the plugin's own session, if it does not start again within 3 s, the game continues in 2D until the window gets the focus back (`restart_on_focus`) or the rig's `start()` is called; on the OpenXR module path Godot runs the session's lifecycle. |
-| `session_lost` | The session was lost; the game continues in 2D. |
+| `session_lost` | The session was lost; the game continues in 2D. On Android the runtime's own view can go on covering the game: save, and ask the player to start it again. |
 | `cursor_depth_shown_changed(shown)` | The runtime started or stopped drawing the depth cursor. |
 
 ## Using the plugin from C#
@@ -860,6 +860,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   module path) but are not tried on a 3D display yet. On Linux under X11 and on
   macOS the 3D image shows in the game window; under Wayland and on Android the
   runtime opens its own window.
+- On Android `DisplayXRWindowUI` and `DisplayXRLocal2D` are not shown yet: the
+  runtime's service draws such layers opaque, and a panel would hide the 3D
+  image around it. Put UI into the 3D scene there.
 - On Android the runtime's own view covers the screen, and touches still reach
   the game. Split-screen and freeform windows need
   `XR_DXR_android_surface_binding` (a view of the game's own), which the

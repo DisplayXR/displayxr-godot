@@ -251,16 +251,18 @@ void DisplayXROpenXRExtension::start_window_layers() {
 	// layer providers only before the session runs; the graphics API is read
 	// on the first frame (the RenderingServer singleton is not reachable from
 	// an extension yet).
-#ifndef __ANDROID__
+#ifdef __ANDROID__
+	// The runtime's service takes these layers, but draws them opaque: a
+	// panel would hide the 3D image around it.
+	dxr::log_info("DisplayXRWindowUI and DisplayXRLocal2D are not shown on Android yet.");
+#else
 	if (!ext_window_binding) {
 		return;
 	}
-#endif
-	// On Android no window is bound, and the runtime's service draws these
-	// layers into its own view.
 	get_openxr_api()->register_composition_layer_provider(this);
 	layer_provider = true;
 	layer_format_picked = false;
+#endif
 }
 
 void DisplayXROpenXRExtension::pick_window_layer_format() {

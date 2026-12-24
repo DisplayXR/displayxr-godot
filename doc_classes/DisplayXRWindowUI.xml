@@ -7,6 +7,7 @@
 		Godot draws no 2D canvas into a stereo view, so a plain [CanvasLayer] disappears while DisplayXR shows 3D. Put 2D UI in a [DisplayXRWindowUI] instead. While DisplayXR runs, its canvas is drawn into an image that the runtime composites over the 3D views across the whole window, at the depth set by [member disparity]. The node stays in the main viewport, so its Controls get input as in any [CanvasLayer]. Without DisplayXR, and in the editor, it is an ordinary [CanvasLayer].
 		Several layers are drawn in the order of [member CanvasLayer.layer], lowest first. A hidden layer is not drawn. [DisplayXRLocal2D] layers go under these layers.
 		While DisplayXR runs, the main viewport's 2D units, which the Controls lay out in, are the render target's pixels, not the window's. On the plugin's own session they change with the display mode, so anchor the Controls rather than giving them fixed sizes.
+		Not shown on Android yet: put UI into the 3D scene there.
 	</description>
 	<tutorials>
 	</tutorials>

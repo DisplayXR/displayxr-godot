@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/open_xrapi_extension.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -286,13 +287,13 @@ bool DisplayXRInterface::_initialize() {
 }
 
 bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p_extension) {
-	XRServer *xr_server = XRServer::get_singleton();
-	Ref<XRInterface> openxr = xr_server->find_interface("OpenXR");
-	if (openxr.is_null()) {
+	if (!OpenXRAPIExtension::openxr_is_enabled(false)) { // on Android the wrapper is there anyway
 		dxr::log_warn("Godot's OpenXR module is off: turn on Project Settings > XR > OpenXR > Enabled. Continuing in 2D.");
 		return false;
 	}
-	if (!openxr->is_initialized() || !p_extension->is_active()) {
+	XRServer *xr_server = XRServer::get_singleton();
+	Ref<XRInterface> openxr = xr_server->find_interface("OpenXR");
+	if (openxr.is_null() || !openxr->is_initialized() || !p_extension->is_active()) {
 		dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
 		return false;
 	}
@@ -798,8 +799,10 @@ void DisplayXRInterface::update_mode_switch() {
 	mode_switch.update(delta, fire);
 	if (fire && !is_session_running()) {
 		// Stopped during the ease (an app sent to the background): asked for
-		// again when the session starts.
-		queued_display_mode = mode_switch.get_target_3d() ? 1 : 0;
+		// again when the session starts, unless the game asked since.
+		if (queued_display_mode < 0) {
+			queued_display_mode = mode_switch.get_target_3d() ? 1 : 0;
+		}
 	} else if (fire) {
 		const bool to_3d = mode_switch.get_target_3d();
 		if (active_session().request_rendering_mode(to_3d)) {
