@@ -102,6 +102,9 @@ public:
 	Size2i get_render_size() const { return render_size; }
 	// Events since the last call (the interface turns them into signals).
 	void take_events(std::vector<dxr::SessionEvent> &r_events);
+	// Once per main loop iteration while the interface runs: a session whose
+	// frames stopped without an event is lost.
+	void check_frames();
 
 protected:
 	static void _bind_methods() {}
@@ -155,6 +158,15 @@ private:
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
 
 	std::vector<dxr::SessionEvent> pending_events;
+
+	// Main loop iterations and time (usec) since Godot last ran a frame of a
+	// running session (_on_process()). Both have to pass: a game can block for
+	// seconds in one iteration, and nothing paces the loop without frames.
+	static constexpr int LOST_FRAMES = 60;
+	static constexpr uint64_t LOST_USEC = 2000000;
+	bool frame_ran = false; // since the last check_frames()
+	int frames_missing = 0;
+	uint64_t frame_ran_usec = 0;
 
 	dxr::WindowLayers window_layers;
 	std::vector<dxr::WindowLayerSource> layer_sources; // reused each frame

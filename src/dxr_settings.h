@@ -19,4 +19,8 @@ void add_setting(const char *p_name, const godot::Variant &p_default, godot::Pro
 // The setting's value, or p_default when the project has none.
 godot::Variant get_setting(const char *p_name, const godot::Variant &p_default);
 
+// The same with the project's feature overrides ("<name>.android"), as Godot
+// reads its own settings. Not for every frame.
+godot::Variant get_setting_with_override(const char *p_name, const godot::Variant &p_default);
+
 } // namespace dxr

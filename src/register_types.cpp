@@ -36,11 +36,18 @@ static Ref<DisplayXRInterface> displayxr_interface;
 // --xr-mode yet and OS.get_cmdline_args() does not carry it there, so the
 // process command line is read here.
 static bool openxr_module_wanted() {
+#ifdef __ANDROID__
+	// Godot's arguments are in the APK there, not on the process command line.
+	// It is the only path on Android, and the wrapper does nothing when Godot
+	// does not start OpenXR.
+	return true;
+#else
 	const int argument = dxr::xr_mode_argument();
 	if (argument >= 0) {
 		return argument == 1;
 	}
-	return (bool)dxr::get_setting("xr/openxr/enabled", false);
+	return (bool)dxr::get_setting_with_override("xr/openxr/enabled", false);
+#endif
 }
 
 static void initialize_displayxr(ModuleInitializationLevel p_level) {

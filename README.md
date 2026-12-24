@@ -435,7 +435,7 @@ func _ready() -> void:
 | `modes` | Array of Dictionaries: `index`, `name`, `view_count`, `tiles`, `view_scale`, `is_3d`, `active`. |
 | `eye_tracking_modes` | `PackedStringArray`: `"managed"`, `"manual"`, or empty if the display has no eye tracking. |
 | `default_eye_tracking_mode` | The mode the display starts in (only with eye tracking). |
-| `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime. |
+| `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime (never on Android). |
 | `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `render_3d.scaling_3d_scale`. |
 | `path` | `"openxr_module"` or `"d3d12_direct"`. |
 | `render_3d` | Only while the plugin renders the main viewport's 3D scene with other settings than the game's own: `scaling_3d_scale`, `scaling_3d_mode`, `texture_mipmap_bias` and `screen_space_aa`, as Godot renders with them now (see [2D units](#2d-units) and [Limitations](#limitations)). The main viewport's own properties keep the game's values. |
@@ -722,7 +722,13 @@ the icons of the apps it lists open.
 ## Exporting for Android
 
 On Android the game runs on Godot's OpenXR module, with the DisplayXR runtime
-installed on the device. In the Android export preset set:
+installed on the device: 2.76.8 or later, as earlier ones do not report a
+2D/3D switch to the game, which then cannot switch back.
+
+In the project settings turn on *XR > OpenXR > Enabled* and *XR > Shaders >
+Enabled*. To keep the plugin's own session on Windows, turn the first on for
+Android only (add the feature override `android` to the setting). The preset's
+XR Mode does not turn them on. In the Android export preset set:
 
 - *XR Features > XR Mode* to **OpenXR**;
 - *Gradle Build > Use Gradle Build* on (the export installs Godot's Android
@@ -865,9 +871,11 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 - On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session
   goes on with no XR viewport, and Godot logs `OpenXR: No viewport was marked
   with use_xr, there is no rendered output!` every frame until DisplayXR
-  starts again. The game's picture is right. For 2D for a while, use
-  `request_display_mode(false)` instead: DisplayXR keeps running, with no
-  such line.
+  starts again. The game's picture is right, but not on Android: the
+  runtime's own view goes on covering the game there, with the last 3D frame
+  in it, or black before the first one (a menu scene without a rig). For 2D
+  for a while, use `request_display_mode(false)` instead: DisplayXR keeps
+  running, with no such line.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views

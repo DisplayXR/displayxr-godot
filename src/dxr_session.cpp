@@ -587,6 +587,10 @@ void Session::mark_lost(const char *p_why, std::vector<SessionEvent> *r_events) 
 	}
 }
 
+void Session::report_lost(const char *p_why, std::vector<SessionEvent> &r_events) {
+	mark_lost(p_why, &r_events);
+}
+
 void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_events) {
 	state = p_state;
 	log_info("session state ", state_name(p_state));
@@ -1061,7 +1065,7 @@ bool Session::request_eye_tracking_mode(bool p_manual) {
 }
 
 bool Session::capture_atlas(const char *p_path_prefix, bool p_projection_only, AtlasCapture &r_capture) {
-	if (session == XR_NULL_HANDLE || lost || !xrCaptureAtlasDXR_ || !p_path_prefix || std::strlen(p_path_prefix) >= XR_ATLAS_CAPTURE_PATH_MAX_DXR) {
+	if (session == XR_NULL_HANDLE || lost || !can_capture_atlas() || !p_path_prefix || std::strlen(p_path_prefix) >= XR_ATLAS_CAPTURE_PATH_MAX_DXR) {
 		return false;
 	}
 	XrAtlasCaptureInfoDXR info = {};

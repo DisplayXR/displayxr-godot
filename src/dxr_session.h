@@ -199,6 +199,8 @@ public:
 	void poll_events(std::vector<SessionEvent> &r_events);
 	// One event. Returns true when it was a DisplayXR event (consumed here).
 	bool handle_event(const XrEventDataBuffer &p_event, std::vector<SessionEvent> &r_events);
+	// Godot's OpenXR module path: the session went without an event.
+	void report_lost(const char *p_why, std::vector<SessionEvent> &r_events);
 
 	// Frame loop. wait_frame -> begin_frame -> (render) -> end_frame.
 	bool wait_frame();
@@ -238,7 +240,12 @@ public:
 
 	// Writes the atlas the runtime composes to <p_path_prefix>_atlas_*.png at
 	// the next submitted frame. p_projection_only: without UI layers.
+#ifdef __ANDROID__
+	// The runtime's service captures on Windows only.
+	bool can_capture_atlas() const { return false; }
+#else
 	bool can_capture_atlas() const { return xrCaptureAtlasDXR_ != nullptr; }
+#endif
 	bool capture_atlas(const char *p_path_prefix, bool p_projection_only, AtlasCapture &r_capture);
 	const std::vector<RenderingMode> &get_modes() const { return modes; }
 	void refresh_modes(int32_t p_prefer_index = -1);

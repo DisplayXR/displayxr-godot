@@ -44,6 +44,9 @@ elif env["platform"] == "linux":
     # libX11 is loaded at run time (dlopen), so the plugin needs no X11 to
     # build or to load.
     env.Append(LIBS=["dl"])
+elif env["platform"] == "android":
+    # 16 KB pages, which Google Play asks for: the default from NDK 28 on.
+    env.Append(LINKFLAGS=["-Wl,-z,max-page-size=16384"])
 elif env["platform"] == "macos":
     # The child view (dxr_overlay_cocoa.mm), built without ARC.
     # CoreGraphics for the screen lookup (dxr_platform_cocoa.mm), Metal for

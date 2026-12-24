@@ -708,8 +708,19 @@ Finding check_other_platforms(const Context &p_context) {
 	}
 	PackedStringArray problems;
 	DisplayXRProjectCheck::Status status = DisplayXRProjectCheck::STATUS_PASS;
-	if (!p_context.openxr) {
-		problems.push_back("XR > OpenXR > Enabled is off, so the Linux, macOS and Android exports run in 2D");
+	// The setting, or the project's override for the platform.
+	PackedStringArray without_openxr;
+	if (!linux.is_empty() && !get_bool("xr/openxr/enabled.linux", get_bool("xr/openxr/enabled.linuxbsd", p_context.openxr))) {
+		without_openxr.push_back("Linux");
+	}
+	if (!macos.is_empty() && !get_bool("xr/openxr/enabled.macos", p_context.openxr)) {
+		without_openxr.push_back("macOS");
+	}
+	if (!android.is_empty() && !get_bool("xr/openxr/enabled.android", get_bool("xr/openxr/enabled.mobile", p_context.openxr))) {
+		without_openxr.push_back("Android");
+	}
+	if (!without_openxr.is_empty()) {
+		problems.push_back(String("XR > OpenXR > Enabled is off, so these exports run in 2D: ") + String(", ").join(without_openxr));
 		status = DisplayXRProjectCheck::STATUS_WARNING;
 	}
 	const char *other_abis[] = { "armeabi-v7a", "x86", "x86_64" };
