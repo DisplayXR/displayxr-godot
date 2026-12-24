@@ -22,7 +22,8 @@ code (`dxr::Session`), and the script API (`DisplayXRInterface`).
 | `src/dxr_runtime.*` | Finds the active runtime (`XR_RUNTIME_JSON`, else the Khronos registry key), loads its DLL in-process, negotiates the loader interface. | `DisplayXRSession::LoadOpenXRLoader` |
 | `src/dxr_session.*` | Instance, system, display info, D3D12 session, events, frame loop, `xrLocateViews` with the view rig, rendering modes, eye tracking mode, atlas capture. On the OpenXR module path it attaches to Godot's instance and session instead of making its own. | `DisplayXRSession` |
 | `src/dxr_views.*` | The located views of one frame: camera offsets, projections, eye positions, tracking edges. | `DisplayXRDevice` (views) |
-| `src/dxr_overlay_window.h`, `src/dxr_overlay_win32.cpp`, `src/dxr_overlay_x11.cpp`, `src/dxr_overlay_cocoa.mm` | The child window the runtime presents into (Windows, X11, macOS; none elsewhere). | `DisplayXRCompositor` (child window) |
+| `src/dxr_overlay_window.h`, `src/dxr_overlay_win32.cpp`, `src/dxr_overlay_x11.cpp`, `src/dxr_overlay_wayland.cpp`, `src/dxr_overlay_cocoa.mm` | The child window the runtime presents into (Windows, X11, macOS), or under Wayland a sub-surface; none on Android. | `DisplayXRCompositor` (child window) |
+| `src/dxr_wayland.h`, `src/dxr_wayland_capture.cpp` | The Vulkan layer that finds the game's Wayland window. | — |
 | `src/dxr_swapchain_d3d12.*` | The runtime's swapchain, its images wrapped as Godot textures. | `DisplayXRCompositor` (swapchain) |
 | `src/displayxr_interface.*` | The Godot XR interface: frame timing, render target, camera offsets and projections, script API. On the OpenXR module path it is only the script API. | `DisplayXRDevice` |
 | `src/displayxr_openxr.*` | The OpenXR extension wrapper for Godot's OpenXR module. | — |
@@ -55,8 +56,9 @@ The extension adds:
 
 | Hook | What it does |
 |---|---|
-| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux, `XR_DXR_cocoa_window_binding` on macOS), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
-| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11, as the window whose content view is a `GodotContentView` on macOS. Without the window (Wayland, no libX11) the runtime opens its own. |
+| `_get_requested_extensions` | Asks for `XR_DXR_display_info`, `XR_DXR_view_rig`, the platform's window binding (`XR_DXR_win32_window_binding` on Windows, `XR_DXR_xlib_window_binding` on Linux, and also `XR_DXR_wayland_surface_binding` for a game that is going to run on Wayland, `XR_DXR_cocoa_window_binding` on macOS), `XR_DXR_atlas_capture`, `XR_DXR_cursor_depth`, `XR_DXR_local_3d_zone` and `XR_DXR_display_zones`, all optional. Without `XR_DXR_display_info` and `XR_DXR_view_rig` (another runtime) the wrapper does nothing. |
+| `_on_instance_created` | Linux, for a game that is going to run on Wayland: turns the window capture layer on (see Window), after the runtime made its own Vulkan device and before Godot makes its Vulkan instance and its window. |
+| `_set_session_create_and_get_next_pointer` | Attaches `dxr::Session` to Godot's instance (reads the display info), creates the child window over the game window, and chains the window binding. The engine's DisplayServer singleton is not reachable from an extension this early, so the game window is found natively: with `EnumWindows` (class `Engine`, this process) on Windows, by `_NET_WM_PID` on X11, as the window whose content view is a `GodotContentView` on macOS. Under Wayland the window comes from the capture layer, and a sub-surface takes the child window's place (see Window). Without a window (no libX11, the capture found nothing) the runtime opens its own. |
 | `_on_session_created` | Attaches to the session: a LOCAL space and the mode table. The child window shows only while `DisplayXRInterface` runs on the session (`interface_started()` / `interface_stopped()`): Godot's session goes on after `uninitialize()`, with no XR viewport, and the runtime would keep showing its last 3D frame over the game's own image. After a stop the child hides two frames later (`_on_process()` counts them), once Godot has presented its 2D image: until then the game window holds Godot's OpenXR mirror of the last 3D frame (the left view, stretched or in a corner). |
 | `_set_view_locate_info_and_get_next_pointer` | Chains the rig on Godot's own `xrLocateViews`, so the views Godot submits are the rig's; a display zone goes in front of it. |
 | `_set_projection_layer_and_get_next_pointer` | The display zone (and its feather) on Godot's projection layer. |
@@ -317,9 +319,40 @@ background and is mapped only while a session runs (`_on_session_created` to
 own image visible. The connection stays open for the life of the process, as
 the runtime derives its XCB connection from it. X errors on that connection (a
 window already gone at shutdown) are caught around each call instead of
-reaching Godot's process-wide handler. Under Wayland there is no X11 window of
-the process: the plugin closes its connection, and the runtime opens its own
-window.
+reaching Godot's process-wide handler.
+
+Under Wayland (desktop Linux) the runtime weaves into a sub-surface of the
+game window, through `XR_DXR_wayland_surface_binding` (spec 2 or later, for
+the surface's size), as in the Unity plugin:
+
+- **Finding the window** (`dxr_wayland_capture.cpp`). Godot's `wl_display` and
+  `wl_surface` are not reachable when the session is created, so a Vulkan
+  layer, which is the plugin's own library, records them when Godot makes its
+  Vulkan surface, and the size of each swapchain Godot makes on it. The layer
+  is turned on through the environment in `_on_instance_created()` and off
+  again when the window is found, at the latest when the session is created,
+  so only Godot's own Vulkan instance carries it. `dxr_wayland.h` has the
+  details. It is off on X11, in the editor's Game tab, without the binding,
+  and with `DXR_GODOT_NO_WAYLAND_WEAVE=1`; the runtime then opens its own
+  window.
+- **The sub-surface** (`dxr_overlay_wayland.cpp`) sits above the game window's
+  surface, is desynchronised and takes no input. It lives on Godot's own
+  connection, on an event queue of its own that only the main thread
+  dispatches. Its buffer has the size of Godot's (device pixels), and a
+  `wp_viewport` maps it onto the window's logical size, so the weave is 1:1
+  with the panel. `xrSetWaylandSurfaceGeometryDXR` tells the runtime a new
+  size and the refresh of the monitor the window is on.
+- **Hiding.** Mutter sends no frame callbacks to a surface that is unmapped or
+  fully covered, and a runtime that presents in FIFO mode would then wait and
+  hold up Godot. So a hidden sub-surface stays mapped, above the game, with a
+  viewport of one pixel, which applies at the runtime's next present. After a
+  lost session whose runtime no longer presents, it is unmapped one second
+  after the hide (`check_wayland_hide()`); after a destroyed session it is
+  destroyed (`drop_wayland_weave()`).
+- **V-Sync.** While the sub-surface covers the window, Godot's own surface
+  gets no frame callbacks either: `set_vsync_for_session()` sets Godot's
+  V-Sync to mailbox for the session, and the game's mode comes back once the
+  window is uncovered.
 
 On macOS the child is an `NSView` with its own `CAMetalLayer` (set before
 `wantsLayer`, so the runtime takes the layer as it is), added over the content
@@ -351,7 +384,9 @@ editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
 `--embedded`: the game draws into a layer the editor shows and has no window,
 so no view is bound and the runtime opens its own window. On X11 Godot's screen positions are
 the desktop's physical pixels, so the screen is found by Godot's own screen
-rects; under Wayland a window cannot place itself, and the plugin only says so.
+rects. Under Wayland a window cannot place itself: with the 3D image in the
+game window, the window goes fullscreen where it is, and the log says how to
+move it to the 3D display.
 On macOS the runtime's rect is in CoreGraphics points from the main display's
 top-left, while Godot's screen positions are scaled and start at the top-left
 of all screens, so the screen is the `NSScreen` whose `CGDisplayBounds` holds
@@ -475,13 +510,12 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 ## Not done yet
 
 - Linux, macOS and Android builds exist (Godot's OpenXR module path) but are
-  not tried on a 3D display yet. On X11 and macOS the runtime presents into a
-  child of the game window; under Wayland and on Android it opens its own
-  window (the Wayland and Android surface bindings are not chained yet). On
-  Android that view is full-screen only: split-screen and freeform windows
-  need the surface binding, which takes a view of the game's own over Godot's
-  (Java), and the runtime's in-process path, whose display processor the
-  game's manifest must then be able to see.
+  not tried on a 3D display yet. On X11, Wayland and macOS the runtime
+  presents into the game window; on Android it opens its own view (the
+  Android surface binding is not chained yet). That view is full-screen only:
+  split-screen and freeform windows need the surface binding, which takes a
+  view of the game's own over Godot's (Java), and the runtime's in-process
+  path, whose display processor the game's manifest must then be able to see.
 - A 3D preview in the editor's 3D viewport; the gizmos show the rig only. (A
   game run from the editor does show 3D in the editor's Game tab, while that
   tab is on the 3D display; on macOS the runtime shows it in a window of its
