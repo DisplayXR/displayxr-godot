@@ -721,8 +721,12 @@ bool Session::handle_event(const XrEventDataBuffer &p_event, std::vector<Session
 			// The user switched the screen's 3D kind, or the window moved to
 			// a screen with other modes. Same active index, new layout; the
 			// render target follows in the next update.
+			// This session's own index is kept, as at a later begin
+			// (refresh_modes_at_begin()): the event can carry the index of a
+			// stopped session (2D), or on a service path the display's.
 			const XrEventDataRenderingModeTableChangedDXR *e = (const XrEventDataRenderingModeTableChangedDXR *)&p_event;
-			refresh_modes((int32_t)e->activeModeIndex);
+			const RenderingMode *own = get_active_mode();
+			refresh_modes(own ? (int32_t)own->index : (int32_t)e->activeModeIndex);
 			log_info("the rendering mode table changed:");
 			log_modes();
 		} break;
