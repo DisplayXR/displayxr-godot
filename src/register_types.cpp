@@ -58,8 +58,6 @@ static void initialize_displayxr(ModuleInitializationLevel p_level) {
 			// shuts down.
 			GDREGISTER_INTERNAL_CLASS(DisplayXROpenXRExtension);
 			if (!editor && openxr_module_wanted()) {
-				// Linux: before Godot's OpenXR module loads the runtime.
-				dxr::load_system_libstdcxx();
 				memnew(DisplayXROpenXRExtension)->register_extension_wrapper();
 			}
 			break;

@@ -123,6 +123,22 @@ jobs:
           python -m SCons ${{ matrix.flags }} ${NDK_FLAG:-} target=template_debug -j4
           python -m SCons ${{ matrix.flags }} ${NDK_FLAG:-} target=template_release -j4
 
+      - name: The Linux library exports only its entry points
+        if: matrix.name == 'linux'
+        shell: bash
+        run: |
+          # An exported libstdc++ breaks the system's one in the same process
+          # (see SConstruct).
+          expected="displayxr_library_init dxr_godot_vkNegotiateLoaderLayerInterfaceVersion"
+          for f in project/addons/displayxr/bin/*.so; do
+            exports=$(nm -D --defined-only "$f" | awk '{print $NF}' | LC_ALL=C sort | xargs)
+            echo "$f: $exports"
+            if [ "$exports" != "$expected" ]; then
+              echo "::error::$f exports more or less than: $expected"
+              exit 1
+            fi
+          done
+
       - name: Upload the addon
         uses: actions/upload-artifact@v4
         with:

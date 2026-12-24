@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Linux: the plugin loads the system's libstdc++ into the global scope at
-  start, before Godot's OpenXR module loads the runtime, so a runtime display
-  plug-in that writes to C++ streams while it loads no longer crashes the
-  game (`DXR_GODOT_NO_LIBSTDCXX_PRELOAD=1` turns it off).
+- Linux: the game no longer crashes while Godot's OpenXR module loads the
+  runtime. The plugin exported the libstdc++ it carries, and glibc then shared
+  its locale ids with the system's libstdc++, which arrives with the runtime:
+  a runtime library that wrote a number to a C++ stream called into the wrong
+  object. The Linux library now exports its entry points only, and CI checks
+  it. (With 0.1.0, start the game with `LD_PRELOAD=libstdc++.so.6`.)
 - Linux, Wayland: the 3D image goes into a sub-surface of the game window
   (`XR_DXR_wayland_surface_binding` spec 2), so the runtime no longer opens a
   second window. The plugin finds the window through a Vulkan layer it sets
