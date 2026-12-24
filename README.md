@@ -876,9 +876,8 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   with use_xr, there is no rendered output!` every frame until DisplayXR
   starts again. The game's picture is right, but not on Android: the
   runtime's own view goes on covering the game there, with the last 3D frame
-  in it, or black before the first one (a menu scene without a rig). For 2D
-  for a while, use `request_display_mode(false)` instead: DisplayXR keeps
-  running, with no such line.
+  in it. For 2D for a while, use `request_display_mode(false)` instead:
+  DisplayXR keeps running, with no such line.
 - Stereo (two views). Multi-view modes beyond two views are not used.
 - Godot 4.8's FSR 1 and MetalFX spatial scaling and its SMAA write each view
   to the render target's own texture, not to the XR image, so stereo views
