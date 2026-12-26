@@ -882,7 +882,9 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   display. Without the extension, or with two monitors of the 3D display's
   pixel size, you move it yourself (in GNOME, Super+Shift+an arrow key). With
   `displayxr/window/fullscreen_on_display` on (the default), it goes
-  fullscreen once it is there, and stays as it is on another monitor. For
+  fullscreen once it is there, and stays as it is on another monitor (and
+  with two monitors of that size: which one is the 3D display is not clear).
+  For
   a window that is not fullscreen the runtime needs the window's position on
   the panel, which under GNOME comes from the runtime's
   `window-geometry@displayxr.org` shell extension; without it, play

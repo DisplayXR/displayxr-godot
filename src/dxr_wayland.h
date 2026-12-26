@@ -79,8 +79,8 @@ enum class WaylandMove {
 void request_wayland_window_move(int32_t p_x, int32_t p_y);
 // The request's state; MOVED and NOT_MOVED (with the reason) are said once.
 WaylandMove take_wayland_window_move(const char *&r_why);
-// Waits for a request that still runs (a second at most, plus the connection)
-// and forgets it: before the library may go.
+// Waits for a request that still runs (two seconds at most: the bus and the
+// extension have one each to answer) and forgets it.
 void finish_wayland_window_move();
 
 } // namespace dxr

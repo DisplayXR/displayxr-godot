@@ -10,9 +10,11 @@
 #include "dxr_wayland.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <string>
 
 namespace dxr {
 
@@ -27,7 +29,6 @@ struct BusError { // DBusError's layout
 	unsigned int dummy1 : 1, dummy2 : 1, dummy3 : 1, dummy4 : 1, dummy5 : 1;
 	void *padding1;
 };
-constexpr int BUS_SESSION = 0;
 constexpr int TYPE_END = 0;
 constexpr int TYPE_BOOLEAN = 'b';
 constexpr int TYPE_INT32 = 'i';
@@ -39,7 +40,7 @@ struct Bus {
 	uint32_t (*threads_init_default)();
 	void (*error_init)(BusError *);
 	void (*error_free)(BusError *);
-	BusConnection *(*bus_get_private)(int, BusError *);
+	BusConnection *(*open_private)(const char *, BusError *);
 	void (*set_exit_on_disconnect)(BusConnection *, uint32_t);
 	void (*connection_close)(BusConnection *);
 	void (*connection_unref)(BusConnection *);
@@ -77,7 +78,7 @@ bool load_bus(Bus &r_bus) {
 	void *lib = dlopen("libdbus-1.so.3", RTLD_NOW | RTLD_LOCAL); // stays loaded
 	return lib && load(lib, "dbus_threads_init_default", r_bus.threads_init_default) &&
 			load(lib, "dbus_error_init", r_bus.error_init) && load(lib, "dbus_error_free", r_bus.error_free) &&
-			load(lib, "dbus_bus_get_private", r_bus.bus_get_private) &&
+			load(lib, "dbus_connection_open_private", r_bus.open_private) &&
 			load(lib, "dbus_connection_set_exit_on_disconnect", r_bus.set_exit_on_disconnect) &&
 			load(lib, "dbus_connection_close", r_bus.connection_close) &&
 			load(lib, "dbus_connection_unref", r_bus.connection_unref) &&
@@ -85,6 +86,32 @@ bool load_bus(Bus &r_bus) {
 			load(lib, "dbus_message_append_args", r_bus.append_args) &&
 			load(lib, "dbus_connection_send_with_reply_and_block", r_bus.send_with_reply_and_block) &&
 			load(lib, "dbus_message_get_args", r_bus.get_args) && load(lib, "dbus_message_unref", r_bus.message_unref);
+}
+
+// The session bus's address, as libdbus finds it on a systemd desktop.
+std::string session_bus_address() {
+	const char *address = std::getenv("DBUS_SESSION_BUS_ADDRESS");
+	if (address && *address) {
+		return address;
+	}
+	const char *run = std::getenv("XDG_RUNTIME_DIR");
+	return run && *run ? std::string("unix:path=") + run + "/bus" : std::string();
+}
+
+// The bus wants a Hello first. dbus_bus_get_private() would say it, but wait
+// for the answer much longer.
+bool say_hello(const Bus &p_bus, BusConnection *p_connection, BusError &r_error) {
+	BusMessage *hello = p_bus.new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello");
+	if (!hello) {
+		return false;
+	}
+	BusMessage *reply = p_bus.send_with_reply_and_block(p_connection, hello, REPLY_TIMEOUT_MS, &r_error);
+	p_bus.message_unref(hello);
+	if (!reply) {
+		return false;
+	}
+	p_bus.message_unref(reply);
+	return true;
 }
 
 bool move_window() {
@@ -97,7 +124,12 @@ bool move_window() {
 	bus.threads_init_default();
 	BusError error;
 	bus.error_init(&error);
-	BusConnection *connection = bus.bus_get_private(BUS_SESSION, &error);
+	const std::string address = session_bus_address();
+	if (address.empty()) {
+		set_why("no session bus");
+		return false;
+	}
+	BusConnection *connection = bus.open_private(address.c_str(), &error);
 	if (!connection) {
 		set_why(error.message);
 		bus.error_free(&error);
@@ -105,8 +137,11 @@ bool move_window() {
 	}
 	bus.set_exit_on_disconnect(connection, 0);
 	uint32_t moved = 0;
-	BusMessage *call = bus.new_method_call("org.displayxr.WindowGeometry", "/org/displayxr/WindowPlacement",
-			"org.displayxr.WindowPlacement1", "MoveWindow");
+	BusMessage *call = nullptr;
+	if (say_hello(bus, connection, error)) {
+		call = bus.new_method_call("org.displayxr.WindowGeometry", "/org/displayxr/WindowPlacement",
+				"org.displayxr.WindowPlacement1", "MoveWindow");
+	}
 	if (call) {
 		// Process 0 is the caller, also in a sandbox with process ids of its own.
 		const uint32_t process = 0;

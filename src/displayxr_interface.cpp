@@ -645,10 +645,15 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 #endif
 		return;
 	}
-	r_placed = where;
 #if defined(__linux__) && !defined(__ANDROID__)
+	const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+	const bool in_wayland_window = ext && ext->shows_in_wayland_window();
+	if (in_wayland_window && ext->get_wayland_place(info) == DisplayXROpenXRExtension::WaylandPlace::UNKNOWN) {
+		return; // asked again next frame
+	}
 	wayland_fullscreen_pending = false;
 #endif
+	r_placed = where;
 	if (!get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
 		return;
 	}
@@ -693,23 +698,18 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	if (ds->get_name() != "X11") {
 		// Only when the 3D image is in the game window: else the runtime's own
 		// window shows it, and the game window stays as it is.
-		const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
-		if (!ext || !ext->shows_in_wayland_window()) {
+		if (!in_wayland_window) {
 			return;
 		}
-		const DisplayXROpenXRExtension::WaylandPlace place = ext->get_wayland_place(info);
-		if (place == DisplayXROpenXRExtension::WaylandPlace::UNKNOWN) {
-			r_placed = dxr::WINDOW_NOT_PLACED; // asked again next frame
+		Vector2i origin;
+		if (!find_panel_wayland(info, origin)) {
+			// Nor is it clear then whether the window is there already.
+			log_move_by_hand_wayland("which monitor is the 3D display is not clear");
 			return;
 		}
 		wayland_fullscreen_pending = get_setting_bool(SETTING_FULLSCREEN, true);
-		if (place != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
-			Vector2i origin;
-			if (find_panel_wayland(info, origin)) {
-				dxr::request_wayland_window_move(origin.x, origin.y);
-			} else {
-				log_move_by_hand_wayland("which monitor is the 3D display is not clear");
-			}
+		if (ext->get_wayland_place(info) != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
+			dxr::request_wayland_window_move(origin.x, origin.y);
 		}
 		if (wayland_fullscreen_pending) {
 			fullscreen_once_on_panel_wayland(info);

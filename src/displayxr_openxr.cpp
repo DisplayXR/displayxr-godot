@@ -29,6 +29,13 @@ namespace {
 // runtime may present nothing to it.
 constexpr int COVERED_FRAMES = 2;
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// Frames until the sub-surface has the game window's size for the compositor
+// too. Before the runtime presents into it, it is one pixel at the window's
+// top left, which says nothing about the monitors the rest of it is on.
+constexpr int WAYLAND_SETTLE_FRAMES = 10;
+#endif
+
 uint64_t as_handle(const void *p_pointer) {
 	return (uint64_t)(uintptr_t)p_pointer;
 }
@@ -80,7 +87,8 @@ void DisplayXROpenXRExtension::interface_started() {
 		// The child window may hold a 3D frame from before the interface last
 		// stopped, and the first new one takes a while (Godot rebuilds the
 		// render target): until then the game's 2D image stays.
-		covered_frames = overlay.show_covered() ? COVERED_FRAMES : 0;
+		covered_child_shown = overlay.show_covered();
+		covered_frames = covered_child_shown ? COVERED_FRAMES : 0;
 		overlay_covered = true;
 		xr_viewport_drawn = false;
 	} else {
@@ -710,10 +718,10 @@ void DisplayXROpenXRExtension::_on_process() {
 #endif
 	// After xrWaitFrame: the predicted display time is this frame's.
 #ifndef _WIN32
-	// The covered child window is hidden here (show_covered()). A runtime
+	// Where the covered child window is hidden (show_covered()), a runtime
 	// that renders nothing for a hidden window would never bring the frame
 	// that uncovers it.
-	if (overlay_covered && !get_openxr_api()->can_render()) {
+	if (overlay_covered && !covered_child_shown && !get_openxr_api()->can_render()) {
 		uncover_overlay();
 	}
 #endif
@@ -738,6 +746,13 @@ void DisplayXROpenXRExtension::_on_process() {
 		return;
 	}
 	session.poll_display_info();
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (!overlay.is_wayland() || overlay.is_wayland_hidden()) {
+		wayland_shown_frames = 0;
+	} else if (wayland_shown_frames < WAYLAND_SETTLE_FRAMES && get_openxr_api()->can_render()) {
+		wayland_shown_frames++;
+	}
+#endif
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
 	locate_frame();
 }
@@ -796,7 +811,10 @@ DisplayXROpenXRExtension::WaylandPlace DisplayXROpenXRExtension::get_wayland_pla
 	if (outputs == 0 || width == 0 || height == 0 || p_info.pixel_width == 0 || p_info.pixel_height == 0) {
 		return WaylandPlace::UNKNOWN;
 	}
-	return outputs == 1 && width == p_info.pixel_width && height == p_info.pixel_height ? WaylandPlace::ON_PANEL : WaylandPlace::ELSEWHERE;
+	if (outputs != 1 || width != p_info.pixel_width || height != p_info.pixel_height) {
+		return WaylandPlace::ELSEWHERE;
+	}
+	return wayland_shown_frames >= WAYLAND_SETTLE_FRAMES ? WaylandPlace::ON_PANEL : WaylandPlace::UNKNOWN;
 }
 
 void DisplayXROpenXRExtension::update_wayland_geometry() {

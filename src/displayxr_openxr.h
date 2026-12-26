@@ -160,6 +160,7 @@ private:
 	// The child window shows covered since interface_started(), until Godot
 	// has submitted the first frames with an XR viewport in them.
 	bool overlay_covered = false;
+	bool covered_child_shown = false; // show_covered(): the runtime presents into it meanwhile
 	int covered_frames = 0; // of those, still to come before the last one
 	bool xr_viewport_drawn = false; // in this frame, with views
 	// Meanwhile the game window keeps its last 2D image.
@@ -216,6 +217,9 @@ private:
 	dxr::FrameViews frame_views;
 	DisplayXRFeatures features;
 	Size2i render_size = Size2i(0, 0);
+#if defined(__linux__) && !defined(__ANDROID__)
+	int wayland_shown_frames = 0; // since the sub-surface shows, up to WAYLAND_SETTLE_FRAMES
+#endif
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
 
 	std::vector<dxr::SessionEvent> pending_events;

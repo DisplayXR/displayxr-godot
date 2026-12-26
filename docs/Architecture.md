@@ -316,9 +316,10 @@ requests, so the child is override-redirect, or it would never be mapped or
 resized. Godot also takes the child's `ConfigureNotify` (through
 `SubstructureNotify`) as its own window's size; the child always has that
 size, so this changes nothing once the child has caught up. The child has no
-background and is mapped only while a session runs (`_on_session_created` to
-`_on_session_destroyed`), so a session that fails or ends leaves the game's
-own image visible. The connection stays open for the life of the process, as
+background and is mapped only while DisplayXR runs on the session, so a
+session that fails or ends leaves the game's own image visible. At a start it
+is mapped with an empty shape (libXext, `show_covered()`) until the runtime
+has presented new frames into it. The connection stays open for the life of the process, as
 the runtime derives its XCB connection from it. X errors on that connection (a
 window already gone at shutdown) are caught around each call instead of
 reaching Godot's process-wide handler.
@@ -403,7 +404,8 @@ at run time), and where that fails the log says how to move it by hand. The
 panel is the one Godot screen of its pixel size: the runtime's rect is in
 X11's coordinates, not the compositor's. The window
 goes fullscreen once it is there (the sub-surface is on one output, of the
-panel's pixel size). It does not go fullscreen on another monitor: that one
+panel's pixel size, and has the window's size by then). With two monitors of
+that size it stays as it is. It does not go fullscreen on another monitor: that one
 may have another shape, and the runtime, which learns of the window's new size
 from the compositor before its own swapchain has it, then draws outside its
 image and the GPU device is lost.
