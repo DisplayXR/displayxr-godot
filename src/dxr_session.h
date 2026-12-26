@@ -278,6 +278,9 @@ private:
 	void handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_events);
 	// r_events null (a frame call): the loss is reported by the next poll_events.
 	void mark_lost(const char *p_why, std::vector<SessionEvent> *r_events);
+	// At READY: the table as it is at the first begin; after that, the same
+	// table with this session's last mode kept active.
+	void refresh_modes_at_begin();
 
 	PFN_xrGetInstanceProcAddr gipa = nullptr;
 	bool owns_instance = true;
@@ -288,6 +291,8 @@ private:
 	XrSessionState state = XR_SESSION_STATE_UNKNOWN;
 	bool running = false;
 	bool lost = false;
+	// The session has begun once (READY handled) since it was created.
+	bool has_begun = false;
 	// Lost in a frame call, SESSION_LOST not sent yet.
 	bool loss_unreported = false;
 	bool exit_requested = false;
