@@ -23,13 +23,9 @@ namespace {
 
 // Frames submitted to the covered child window before it shows, so that the
 // runtime has presented a new one over the last frame from before the stop.
-// Elsewhere the child is hidden meanwhile, and a runtime may present nothing
-// to it.
-#ifdef _WIN32
+// None where the child is hidden meanwhile (show_covered() returns false): a
+// runtime may present nothing to it.
 constexpr int COVERED_FRAMES = 2;
-#else
-constexpr int COVERED_FRAMES = 0;
-#endif
 
 uint64_t as_handle(const void *p_pointer) {
 	return (uint64_t)(uintptr_t)p_pointer;
@@ -82,9 +78,9 @@ void DisplayXROpenXRExtension::interface_started() {
 		// The child window may hold a 3D frame from before the interface last
 		// stopped, and the first new one takes a while (Godot rebuilds the
 		// render target): until then the game's 2D image stays.
-		overlay.show_covered();
+		covered_child_shown = overlay.show_covered();
+		covered_frames = covered_child_shown ? COVERED_FRAMES : 0;
 		overlay_covered = true;
-		covered_frames = 0;
 		xr_viewport_drawn = false;
 	} else {
 		overlay.show();
@@ -355,9 +351,9 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
-	// Without views (a start after this frame's _on_process()) Godot has only
-	// cleared it.
-	xr_viewport_drawn = frame_views.is_valid();
+	// Not the frame DisplayXR started in: Godot submits it with the views it
+	// located before that, without the rig.
+	xr_viewport_drawn = frame_views.is_valid() && !located_late;
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
@@ -384,7 +380,7 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	window_layers.release();
 	if (overlay_covered && xr_viewport_drawn) {
 		xr_viewport_drawn = false;
-		if (++covered_frames > COVERED_FRAMES) {
+		if (covered_frames-- <= 0) {
 			overlay_covered = false;
 			overlay.uncover();
 		}
@@ -478,10 +474,10 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 	// After xrWaitFrame: the predicted display time is this frame's.
 #ifndef _WIN32
-	// The covered child window is hidden here (show_covered()). A runtime
+	// Where the covered child window is hidden (show_covered()), a runtime
 	// that renders nothing for a hidden window would never bring the frame
 	// that uncovers it.
-	if (overlay_covered && !get_openxr_api()->can_render()) {
+	if (overlay_covered && !covered_child_shown && !get_openxr_api()->can_render()) {
 		overlay_covered = false;
 		overlay.uncover();
 	}
@@ -508,6 +504,20 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 	session.poll_display_info();
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
+	located_late = false;
+	locate_frame();
+}
+
+void DisplayXROpenXRExtension::locate_late() {
+	// Started after this frame's _on_process(). The rig's camera asks for its
+	// views all the same, and would get a stand-in fov.
+	if (is_in_use() && session.is_session_running() && !frame_views.is_valid()) {
+		located_late = true;
+		locate_frame();
+	}
+}
+
+void DisplayXROpenXRExtension::locate_frame() {
 	begin_features_frame();
 	update_render_region();
 
@@ -585,9 +595,17 @@ void DisplayXROpenXRExtension::fit_swapchain(int32_t p_window_w, int32_t p_windo
 
 TypedArray<Transform3D> DisplayXROpenXRExtension::_get_camera_offsets(const StringName &p_tracker_name) {
 	// Godot asks every wrapper about every tracker other than "head".
-	return p_tracker_name == rig_tracker ? frame_views.offsets(2) : TypedArray<Transform3D>();
+	if (p_tracker_name != rig_tracker) {
+		return TypedArray<Transform3D>();
+	}
+	locate_late();
+	return frame_views.offsets(2);
 }
 
 TypedArray<Projection> DisplayXROpenXRExtension::_get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) {
-	return p_tracker_name == rig_tracker ? frame_views.projections(2, p_aspect, p_z_near, p_z_far) : TypedArray<Projection>();
+	if (p_tracker_name != rig_tracker) {
+		return TypedArray<Projection>();
+	}
+	locate_late();
+	return frame_views.projections(2, p_aspect, p_z_near, p_z_far);
 }
