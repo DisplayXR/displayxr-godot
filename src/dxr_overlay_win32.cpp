@@ -165,12 +165,14 @@ void OverlayWindow::show() {
 	}
 }
 
-void OverlayWindow::show_covered() {
-	if (window) {
-		SetWindowRgn((HWND)window, CreateRectRgn(0, 0, 0, 0), FALSE); // takes the region
-		ShowWindow((HWND)window, SW_SHOWNA);
-		announce_child((HWND)window);
+bool OverlayWindow::show_covered() {
+	if (!window) {
+		return false;
 	}
+	SetWindowRgn((HWND)window, CreateRectRgn(0, 0, 0, 0), FALSE); // takes the region
+	ShowWindow((HWND)window, SW_SHOWNA);
+	announce_child((HWND)window);
+	return true;
 }
 
 void OverlayWindow::uncover() {

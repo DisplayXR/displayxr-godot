@@ -159,7 +159,7 @@ private:
 	// The child window shows covered since interface_started(), until Godot
 	// has submitted the first frames with an XR viewport in them.
 	bool overlay_covered = false;
-	int covered_frames = 0; // of those
+	int covered_frames = 0; // of those, still to come before the last one
 	bool xr_viewport_drawn = false; // in this frame, with views
 	// Meanwhile the game window keeps its last 2D image.
 	bool game_window_held = false;

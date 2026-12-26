@@ -25,13 +25,9 @@ namespace {
 
 // Frames submitted to the covered child window before it shows, so that the
 // runtime has presented a new one over the last frame from before the stop.
-// Elsewhere the child is hidden meanwhile, and a runtime may present nothing
-// to it.
-#ifdef _WIN32
+// None where the child is hidden meanwhile (show_covered() returns false): a
+// runtime may present nothing to it.
 constexpr int COVERED_FRAMES = 2;
-#else
-constexpr int COVERED_FRAMES = 0;
-#endif
 
 uint64_t as_handle(const void *p_pointer) {
 	return (uint64_t)(uintptr_t)p_pointer;
@@ -84,9 +80,8 @@ void DisplayXROpenXRExtension::interface_started() {
 		// The child window may hold a 3D frame from before the interface last
 		// stopped, and the first new one takes a while (Godot rebuilds the
 		// render target): until then the game's 2D image stays.
-		overlay.show_covered();
+		covered_frames = overlay.show_covered() ? COVERED_FRAMES : 0;
 		overlay_covered = true;
-		covered_frames = 0;
 		xr_viewport_drawn = false;
 	} else {
 		show_overlay();
@@ -602,7 +597,7 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	window_layers.release();
 	if (overlay_covered && xr_viewport_drawn) {
 		xr_viewport_drawn = false;
-		if (++covered_frames > COVERED_FRAMES) {
+		if (covered_frames-- <= 0) {
 			uncover_overlay();
 		}
 	}
