@@ -860,6 +860,16 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   plugin does not chain yet: the runtime's view cannot go into such a window,
   and the app crashes there. Android 12 and later can put any app in
   split-screen on a tablet, whatever the app declares.
+- Where the runtime opens its own window (Wayland, Android), the display zone,
+  Local2D layers and the depth cursor are placed in the game window's pixels,
+  not in that window's, and the render target is not fitted to it. Under
+  Wayland, keys typed while the runtime's window has the focus go to the
+  runtime (its keyboard device switches 2D/3D, for one), not to the game:
+  keep the game window focused. On Linux, `--display-driver x11` puts the 3D
+  image in the game window.
+- On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
+  the Compatibility renderer DisplayXR does not start and the game runs in 2D.
+  Use Forward+ or Mobile.
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session
