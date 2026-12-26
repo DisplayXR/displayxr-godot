@@ -782,6 +782,7 @@ void OverlayWindow::unmap_wayland() {
 }
 
 void OverlayWindow::destroy_wayland() {
+	finish_wayland_window_move();
 	if (wl_surface_) {
 		destroy_weave();
 		log_info("Wayland: the sub-surface is gone.");

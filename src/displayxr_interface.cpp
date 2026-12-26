@@ -7,6 +7,7 @@
 #include "displayxr_window_ui.h"
 #include "dxr_platform.h"
 #include "dxr_settings.h"
+#include "dxr_wayland.h"
 
 #include <godot_cpp/classes/canvas_layer.hpp>
 #include <godot_cpp/classes/control.hpp>
@@ -588,6 +589,43 @@ static void fullscreen_once_on_panel_wayland(const dxr::DisplayInfo &p_info) {
 		dxr::log_info("the window is on the 3D display: it goes fullscreen.");
 	}
 }
+
+// The 3D display's top-left in the compositor's coordinates, which Godot's
+// screen positions are in under Wayland; the runtime's rect is in X11's. It is
+// the one screen of the panel's pixel size; with two of them it is not known
+// which.
+static bool find_panel_wayland(const dxr::DisplayInfo &p_info, Vector2i &r_origin) {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const Vector2i size((int32_t)p_info.pixel_width, (int32_t)p_info.pixel_height);
+	int found = 0;
+	for (int i = 0; i < ds->get_screen_count(); i++) {
+		if (ds->screen_get_size(i) == size) {
+			r_origin = ds->screen_get_position(i);
+			found++;
+		}
+	}
+	return found == 1;
+}
+
+static void log_move_by_hand_wayland(const char *p_why) {
+	dxr::log_info("a Wayland window cannot place itself (", p_why, "); move the window to the 3D display (in GNOME: Super+Shift+an arrow key)",
+			wayland_fullscreen_pending ? ", where it goes fullscreen." : ".");
+}
+
+static void report_move_wayland() {
+	const char *why = "";
+	switch (dxr::take_wayland_window_move(why)) {
+		case dxr::WaylandMove::MOVED:
+			dxr::log_info("moved the window to the 3D display, through the runtime's GNOME Shell extension.");
+			break;
+		case dxr::WaylandMove::NOT_MOVED:
+			dxr::log_info("the runtime's GNOME Shell extension did not move the window: ", why);
+			log_move_by_hand_wayland("only GNOME Shell with that extension moves it");
+			break;
+		default:
+			break;
+	}
+}
 #endif
 
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
@@ -600,6 +638,7 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	}
 	if (where == r_placed) {
 #if defined(__linux__) && !defined(__ANDROID__)
+		report_move_wayland();
 		if (wayland_fullscreen_pending) {
 			fullscreen_once_on_panel_wayland(info);
 		}
@@ -647,9 +686,10 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 #else
 	// On X11 Godot's screen positions are the desktop's physical pixels, as
 	// the runtime's rect is. Wayland does not let a window place itself: the
-	// user moves it (in GNOME, Super+Shift+an arrow key moves a window to the
-	// next monitor), and it goes fullscreen once it is on the 3D display.
-	// Fullscreen, the 3D image covers the panel 1:1.
+	// runtime's GNOME Shell extension moves it, or else the user (in GNOME,
+	// Super+Shift+an arrow key moves a window to the next monitor). It goes
+	// fullscreen once it is on the 3D display. Fullscreen, the 3D image covers
+	// the panel 1:1.
 	if (ds->get_name() != "X11") {
 		// Only when the 3D image is in the game window: else the runtime's own
 		// window shows it, and the game window stays as it is.
@@ -664,8 +704,12 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 		}
 		wayland_fullscreen_pending = get_setting_bool(SETTING_FULLSCREEN, true);
 		if (place != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
-			dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display (in GNOME: Super+Shift+an arrow key)",
-					wayland_fullscreen_pending ? ", where it goes fullscreen." : ".");
+			Vector2i origin;
+			if (find_panel_wayland(info, origin)) {
+				dxr::request_wayland_window_move(origin.x, origin.y);
+			} else {
+				log_move_by_hand_wayland("which monitor is the 3D display is not clear");
+			}
 		}
 		if (wayland_fullscreen_pending) {
 			fullscreen_once_on_panel_wayland(info);

@@ -62,4 +62,25 @@ bool wayland_game_window(void *&r_display, void *&r_surface);
 // sizes it to the window's device pixels; 0 x 0 until it made one).
 void wayland_game_window_size(uint32_t &r_width, uint32_t &r_height);
 
+// Moving the game window, which a Wayland client cannot do itself: the
+// runtime's GNOME Shell extension (window-geometry@displayxr.org) moves the
+// caller's own window on request, as for the Unity plugin. It refuses a
+// fullscreen window, and one the user is dragging. The call runs on a thread
+// of its own, so the game does not wait for GNOME Shell. Defined on desktop
+// Linux only; for the main thread.
+enum class WaylandMove {
+	NONE,
+	PENDING,
+	MOVED,
+	NOT_MOVED,
+};
+// The window's top-left to (x, y), in the coordinates of wl_output.geometry
+// (Godot's screen positions under Wayland).
+void request_wayland_window_move(int32_t p_x, int32_t p_y);
+// The request's state; MOVED and NOT_MOVED (with the reason) are said once.
+WaylandMove take_wayland_window_move(const char *&r_why);
+// Waits for a request that still runs (a second at most, plus the connection)
+// and forgets it: before the library may go.
+void finish_wayland_window_move();
+
 } // namespace dxr
