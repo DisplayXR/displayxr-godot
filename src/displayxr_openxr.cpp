@@ -759,7 +759,7 @@ void DisplayXROpenXRExtension::_on_process() {
 void DisplayXROpenXRExtension::locate_late() {
 	// Started after this frame's _on_process(). The rig's camera asks for its
 	// views all the same, and would get a stand-in fov.
-	if (is_in_use() && !frame_views.is_valid()) {
+	if (is_in_use() && session.is_session_running() && !frame_views.is_valid()) {
 		located_late = true;
 		locate_frame();
 	}
