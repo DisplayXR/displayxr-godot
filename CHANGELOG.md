@@ -22,8 +22,8 @@
   fullscreen there. While the session runs,
   Godot's V-Sync is mailbox: the runtime's surface covers Godot's, which then
   gets no frame callbacks. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns it off.
-- Starting DisplayXR again while the game runs no longer shows its first
-  frame with a wider view than the camera's.
+- Starting DisplayXR again while the game runs no longer shows a frame with a
+  wider view than the camera's.
 - README: Linux offers Vulkan only (no OpenGL binding in the runtime); on
   Android, where the runtime opens its own view, the display zone and the
   depth cursor follow the game window's pixels.

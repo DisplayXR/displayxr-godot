@@ -157,12 +157,14 @@ private:
 	void show_overlay();
 	void uncover_overlay();
 	void locate_frame(); // this frame's render region and views
+	void locate_late(); // the same, when the camera asks in the frame DisplayXR started in
+	bool located_late = false;
 	// The child window shows covered since interface_started(), until Godot
 	// has submitted the first frames with an XR viewport in them.
 	bool overlay_covered = false;
 	bool covered_child_shown = false; // show_covered(): the runtime presents into it meanwhile
 	int covered_frames = 0; // of those, still to come before the last one
-	bool xr_viewport_drawn = false; // in this frame, with views
+	bool xr_viewport_drawn = false; // in this frame, with views Godot submits too
 	// Meanwhile the game window keeps its last 2D image.
 	bool game_window_held = false;
 	void hold_game_window();

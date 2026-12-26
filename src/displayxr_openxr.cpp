@@ -99,6 +99,7 @@ void DisplayXROpenXRExtension::interface_started() {
 void DisplayXROpenXRExtension::show_overlay() {
 	overlay.show();
 #if defined(__linux__) && !defined(__ANDROID__)
+	wayland_shown_frames = 0;
 	set_wayland_lens(true);
 #endif
 }
@@ -107,6 +108,7 @@ void DisplayXROpenXRExtension::uncover_overlay() {
 	overlay_covered = false;
 	overlay.uncover();
 #if defined(__linux__) && !defined(__ANDROID__)
+	wayland_shown_frames = 0;
 	set_wayland_lens(true);
 #endif
 }
@@ -573,16 +575,12 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 	if (overlay_covered) {
 		hold_game_window(); // before Godot draws the viewports
 	}
-	if (is_in_use() && !frame_views.is_valid()) {
-		// Started after this frame's _on_process(): without views Godot would
-		// draw the frame, and the runtime show it, with a stand-in fov.
-		locate_frame();
-	}
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
-	// Without views (the locate failed) it holds no picture of the game's.
-	xr_viewport_drawn = frame_views.is_valid();
+	// Not the frame DisplayXR started in: Godot submits it with the views it
+	// located before that, without the rig.
+	xr_viewport_drawn = frame_views.is_valid() && !located_late;
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
@@ -754,7 +752,17 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 #endif
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
+	located_late = false;
 	locate_frame();
+}
+
+void DisplayXROpenXRExtension::locate_late() {
+	// Started after this frame's _on_process(). The rig's camera asks for its
+	// views all the same, and would get a stand-in fov.
+	if (is_in_use() && !frame_views.is_valid()) {
+		located_late = true;
+		locate_frame();
+	}
 }
 
 void DisplayXROpenXRExtension::locate_frame() {
@@ -890,9 +898,17 @@ void DisplayXROpenXRExtension::fit_swapchain(int32_t p_window_w, int32_t p_windo
 
 TypedArray<Transform3D> DisplayXROpenXRExtension::_get_camera_offsets(const StringName &p_tracker_name) {
 	// Godot asks every wrapper about every tracker other than "head".
-	return p_tracker_name == rig_tracker ? frame_views.offsets(2) : TypedArray<Transform3D>();
+	if (p_tracker_name != rig_tracker) {
+		return TypedArray<Transform3D>();
+	}
+	locate_late();
+	return frame_views.offsets(2);
 }
 
 TypedArray<Projection> DisplayXROpenXRExtension::_get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) {
-	return p_tracker_name == rig_tracker ? frame_views.projections(2, p_aspect, p_z_near, p_z_far) : TypedArray<Projection>();
+	if (p_tracker_name != rig_tracker) {
+		return TypedArray<Projection>();
+	}
+	locate_late();
+	return frame_views.projections(2, p_aspect, p_z_near, p_z_far);
 }
