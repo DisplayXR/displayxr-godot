@@ -396,7 +396,12 @@ editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
 so no view is bound and the runtime opens its own window. On X11 Godot's screen positions are
 the desktop's physical pixels, so the screen is found by Godot's own screen
 rects. Under Wayland a window cannot place itself: with the 3D image in the
-game window, the log says how to move the window to the 3D display, and it
+game window, the runtime's GNOME Shell extension
+(`window-geometry@displayxr.org`) is asked to move it to the panel's top-left
+(`dxr_wayland_move.cpp`: a D-Bus call on a thread of its own, libdbus loaded
+at run time), and where that fails the log says how to move it by hand. The
+panel is the one Godot screen of its pixel size: the runtime's rect is in
+X11's coordinates, not the compositor's. The window
 goes fullscreen once it is there (the sub-surface is on one output, of the
 panel's pixel size). It does not go fullscreen on another monitor: that one
 may have another shape, and the runtime, which learns of the window's new size

@@ -16,9 +16,10 @@
   loader older than 1.3.207 or in front of a `VK_LAYER_PATH` already set),
   and only for a game that runs on Wayland outside
   the editor's Game tab. The size and refresh follow the game window. With
-  `move_to_display` and `fullscreen_on_display` on, the window goes fullscreen
-  once it is on the 3D display (a Wayland window cannot move itself). While the
-  session runs,
+  `move_to_display` on, the runtime's GNOME Shell extension moves the window
+  to the 3D display (a Wayland window cannot move itself; without the
+  extension, move it by hand), and with `fullscreen_on_display` on it goes
+  fullscreen there. While the session runs,
   Godot's V-Sync is mailbox: the runtime's surface covers Godot's, which then
   gets no frame callbacks. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns it off.
 - README: Linux offers Vulkan only (no OpenGL binding in the runtime); on
