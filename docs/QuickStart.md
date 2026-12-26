@@ -64,7 +64,8 @@ it in the game window.
 Godot draws no 2D into the two eye views, so a plain `CanvasLayer` is not
 shown while 3D runs. Put UI in a `DisplayXRWindowUI` (a `CanvasLayer` drawn
 over the 3D views, at a depth you choose) or a `DisplayXRLocal2D` (shown flat
-in a rect of the window).
+in a rect of the window). On Android neither is shown yet: put UI into the 3D
+scene.
 
 ## Run without a 3D display
 

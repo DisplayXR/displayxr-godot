@@ -167,7 +167,7 @@ PackedStringArray DisplayXRRig::_get_configuration_warnings() const {
 	if (!(bool)dxr::get_setting("xr/shaders/enabled", false)) {
 		warnings.push_back("Turn on Project Settings > XR > Shaders > Enabled: Godot compiles the shaders that render both views only with it on.");
 	}
-	if ((bool)dxr::get_setting("xr/openxr/enabled", false)) {
+	if ((bool)dxr::get_setting_with_override("xr/openxr/enabled", false)) {
 		return warnings; // Godot's OpenXR module: any renderer and driver.
 	}
 	// The plugin's own session (Windows): Direct3D 12, Forward+ or Mobile.

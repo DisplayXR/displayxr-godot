@@ -460,7 +460,10 @@ feather needs `XR_DXR_display_zones` spec 3 and is left out before that.
 - On session loss the interface tears down at the end of the frame and the
   game continues in 2D (`session_lost` signal). A loss that a frame call
   returns (`xrWaitFrame` / `xrBeginFrame` / `xrEndFrame`) is reported by the
-  next event poll, so it ends the same way.
+  next event poll, so it ends the same way. On the OpenXR module path a
+  session that runs but gets no frame from Godot for 2 seconds counts as lost
+  too (`check_frames()`): when the runtime's service goes away (Android), no
+  event says so.
 - After `STOPPING` the session is ended and vsync comes back. The runtime
   normally answers with `READY` (the session begins again) or `EXITING`; a
   session still stopped after 3 seconds falls back to 2D, so the child window

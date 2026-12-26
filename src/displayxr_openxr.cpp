@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/open_xrapi_extension.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 
 #include <algorithm>
@@ -71,6 +72,24 @@ void DisplayXROpenXRExtension::interface_stopped() {
 void DisplayXROpenXRExtension::hide_overlay_now() {
 	overlay_hide_frames = 0;
 	overlay.hide();
+}
+
+void DisplayXROpenXRExtension::check_frames() {
+	// Godot runs a frame of a running session in every iteration. A runtime
+	// service that went away (Android: updated or stopped) sends no event:
+	// xrPollEvent fails, and Godot's OpenXR module then skips its frames for
+	// good. So does an xrBeginSession that failed, after the READY this
+	// wrapper has counted as running.
+	const uint64_t now = Time::get_singleton()->get_ticks_usec();
+	if (frame_ran || !is_active() || !session.is_session_running()) {
+		frame_ran = false;
+		frames_missing = 0;
+		frame_ran_usec = now;
+		return;
+	}
+	if (++frames_missing >= LOST_FRAMES && now - frame_ran_usec >= LOST_USEC) {
+		session.report_lost("Godot's OpenXR module runs no frames any more", pending_events);
+	}
 }
 
 void DisplayXROpenXRExtension::take_events(std::vector<dxr::SessionEvent> &r_events) {
@@ -232,12 +251,18 @@ void DisplayXROpenXRExtension::start_window_layers() {
 	// layer providers only before the session runs; the graphics API is read
 	// on the first frame (the RenderingServer singleton is not reachable from
 	// an extension yet).
+#ifdef __ANDROID__
+	// The runtime's service takes these layers, but draws them opaque: a
+	// panel would hide the 3D image around it.
+	dxr::log_info("DisplayXRWindowUI and DisplayXRLocal2D are not shown on Android yet.");
+#else
 	if (!ext_window_binding) {
 		return;
 	}
 	get_openxr_api()->register_composition_layer_provider(this);
 	layer_provider = true;
 	layer_format_picked = false;
+#endif
 }
 
 void DisplayXROpenXRExtension::pick_window_layer_format() {
@@ -387,6 +412,7 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 }
 
 void DisplayXROpenXRExtension::_on_process() {
+	frame_ran = true;
 	// After xrWaitFrame: the predicted display time is this frame's.
 	if (overlay_hide_frames > 0 && --overlay_hide_frames == 0) {
 		overlay.hide();

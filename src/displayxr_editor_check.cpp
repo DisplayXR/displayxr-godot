@@ -708,8 +708,20 @@ Finding check_other_platforms(const Context &p_context) {
 	}
 	PackedStringArray problems;
 	DisplayXRProjectCheck::Status status = DisplayXRProjectCheck::STATUS_PASS;
-	if (!p_context.openxr) {
-		problems.push_back("XR > OpenXR > Enabled is off, so the Linux, macOS and Android exports run in 2D");
+	// The setting, or the project's override for the platform.
+	const bool base = get_bool("xr/openxr/enabled", false);
+	PackedStringArray without_openxr;
+	if (!linux.is_empty() && !get_bool("xr/openxr/enabled.linux", get_bool("xr/openxr/enabled.linuxbsd", base))) {
+		without_openxr.push_back("Linux");
+	}
+	if (!macos.is_empty() && !get_bool("xr/openxr/enabled.macos", base)) {
+		without_openxr.push_back("macOS");
+	}
+	if (!android.is_empty() && !get_bool("xr/openxr/enabled.android", get_bool("xr/openxr/enabled.mobile", base))) {
+		without_openxr.push_back("Android");
+	}
+	if (!without_openxr.is_empty()) {
+		problems.push_back(String("XR > OpenXR > Enabled is off, so these exports run in 2D: ") + String(", ").join(without_openxr));
 		status = DisplayXRProjectCheck::STATUS_WARNING;
 	}
 	const char *other_abis[] = { "armeabi-v7a", "x86", "x86_64" };
@@ -814,7 +826,7 @@ Finding check_runtime(const Context &p_context) {
 
 Context make_context() {
 	Context context;
-	context.openxr = get_bool("xr/openxr/enabled", false);
+	context.openxr = (bool)dxr::get_setting_with_override("xr/openxr/enabled", false);
 	context.compatibility = get_string("rendering/renderer/rendering_method", "forward_plus") == "gl_compatibility";
 	Ref<ConfigFile> presets;
 	presets.instantiate();
@@ -1014,7 +1026,7 @@ void DisplayXRProjectCheck::refresh() {
 		rows->add_child(row);
 	}
 
-	const String path = (bool)dxr::get_setting("xr/openxr/enabled", false)
+	const String path = (bool)dxr::get_setting_with_override("xr/openxr/enabled", false)
 			? String("Godot's OpenXR module (XR > OpenXR > Enabled on)")
 			: String("the plugin's own session (XR > OpenXR > Enabled off; Windows, Direct3D 12)");
 	String counts;

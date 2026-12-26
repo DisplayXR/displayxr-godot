@@ -289,7 +289,14 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 	XRServer *xr_server = XRServer::get_singleton();
 	Ref<XRInterface> openxr = xr_server->find_interface("OpenXR");
 	if (openxr.is_null() || !openxr->is_initialized() || !p_extension->is_active()) {
-		dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
+		// On Android the wrapper is there with the module off too. The setting
+		// is read, not OpenXRAPIExtension::openxr_is_enabled(): that says off,
+		// with an engine error, when OpenXR could not start.
+		if (dxr::xr_mode_argument() != 1 && !(bool)dxr::get_setting_with_override("xr/openxr/enabled", false)) {
+			dxr::log_warn("Godot's OpenXR module is off: turn on Project Settings > XR > OpenXR > Enabled. Continuing in 2D.");
+		} else {
+			dxr::log_warn("Godot's OpenXR module is on, but it is not running a DisplayXR session; continuing in 2D.");
+		}
 		return false;
 	}
 
@@ -792,7 +799,13 @@ void DisplayXRInterface::update_mode_switch() {
 	}
 	bool fire = false;
 	mode_switch.update(delta, fire);
-	if (fire && is_session_running()) {
+	if (fire && !is_session_running()) {
+		// Stopped during the ease (an app sent to the background): asked for
+		// again when the session starts, unless the game asked since.
+		if (queued_display_mode < 0) {
+			queued_display_mode = mode_switch.get_target_3d() ? 1 : 0;
+		}
+	} else if (fire) {
 		const bool to_3d = mode_switch.get_target_3d();
 		if (active_session().request_rendering_mode(to_3d)) {
 			mode_requested = to_3d ? 1 : 0;
@@ -992,6 +1005,7 @@ void DisplayXRInterface::_process() {
 		// only pass the events on.
 		events.clear();
 		if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
+			ext->check_frames();
 			ext->take_events(events);
 		}
 		emit_session_events(events);
@@ -1415,7 +1429,7 @@ Dictionary DisplayXRInterface::capture_atlas(const String &p_path_prefix, bool p
 	prefix = ProjectSettings::get_singleton()->globalize_path(prefix);
 	dxr::AtlasCapture capture;
 	if (prefix.is_empty() || !active_session().capture_atlas(prefix.utf8().get_data(), p_projection_only, capture)) {
-		emit_signal("atlas_capture_failed", "the runtime cannot capture the atlas (no running session, or no XR_DXR_atlas_capture)");
+		emit_signal("atlas_capture_failed", "the runtime cannot capture the atlas (no running session, or no XR_DXR_atlas_capture; not on Android)");
 		return result;
 	}
 	// The runtime writes it at its next frame, adding the layout to the name.
