@@ -498,9 +498,22 @@ bool Session::finish_session_setup() {
 	lost = false;
 	loss_unreported = false;
 	state = XR_SESSION_STATE_UNKNOWN;
+	has_begun = false;
 	refresh_modes();
 	log_modes();
 	return true;
+}
+
+void Session::refresh_modes_at_begin() {
+	// The first begin reads the table as it is. A later one (after a stop,
+	// such as Home and back on Android) keeps the mode this session was in:
+	// the runtime restores it inside xrBeginSession and sends no event for
+	// that, and on a service path isActive is the display's mode (the Home
+	// screen's 2D), not this session's. A mode the runtime really changes
+	// comes as an event, which refresh_modes(index) follows.
+	const RenderingMode *m = has_begun ? get_active_mode() : nullptr;
+	refresh_modes(m ? (int32_t)m->index : -1);
+	has_begun = true;
 }
 
 void Session::destroy_session() {
@@ -535,6 +548,7 @@ void Session::destroy_session() {
 	session = XR_NULL_HANDLE;
 	state = XR_SESSION_STATE_UNKNOWN;
 	modes.clear();
+	has_begun = false;
 	pending_mode_request = -1;
 	xrRequestDisplayModeDXR_ = nullptr;
 	xrRequestDisplayRenderingModeDXR_ = nullptr;
@@ -581,7 +595,7 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 		switch (p_state) {
 			case XR_SESSION_STATE_READY:
 				running = true;
-				refresh_modes();
+				refresh_modes_at_begin();
 				r_events.push_back({ SessionEvent::SESSION_STARTED });
 				break;
 			case XR_SESSION_STATE_STOPPING:
@@ -607,7 +621,7 @@ void Session::handle_state(XrSessionState p_state, std::vector<SessionEvent> &r_
 			XrResult result = xrBeginSession_(session, &begin);
 			if (XR_SUCCEEDED(result)) {
 				running = true;
-				refresh_modes();
+				refresh_modes_at_begin();
 				r_events.push_back({ SessionEvent::SESSION_STARTED });
 			} else {
 				log_error("xrBeginSession failed: ", xr_str(result));
@@ -707,8 +721,12 @@ bool Session::handle_event(const XrEventDataBuffer &p_event, std::vector<Session
 			// The user switched the screen's 3D kind, or the window moved to
 			// a screen with other modes. Same active index, new layout; the
 			// render target follows in the next update.
+			// This session's own index is kept, as at a later begin
+			// (refresh_modes_at_begin()): the event can carry the index of a
+			// stopped session (2D), or on a service path the display's.
 			const XrEventDataRenderingModeTableChangedDXR *e = (const XrEventDataRenderingModeTableChangedDXR *)&p_event;
-			refresh_modes((int32_t)e->activeModeIndex);
+			const RenderingMode *own = get_active_mode();
+			refresh_modes(own ? (int32_t)own->index : (int32_t)e->activeModeIndex);
 			log_info("the rendering mode table changed:");
 			log_modes();
 		} break;
