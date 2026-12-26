@@ -56,6 +56,7 @@ public:
 
 	// OpenXRExtensionWrapper.
 	Dictionary _get_requested_extensions(uint64_t p_xr_version) override;
+	void _on_instance_created(uint64_t p_instance) override;
 	void _on_instance_destroyed() override;
 	uint64_t _set_session_create_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_session_created(uint64_t p_session) override;
@@ -68,7 +69,9 @@ public:
 	int32_t _get_composition_layer_order(int32_t p_index) override;
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
+	void _on_state_ready() override;
 	void _on_state_stopping() override;
+	void _on_state_loss_pending() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
@@ -100,6 +103,19 @@ public:
 	const dxr::FrameViews &get_views() const { return frame_views; }
 	void set_rig(const dxr::RigParams &p_rig) { rig = p_rig; }
 	Size2i get_render_size() const { return render_size; }
+	// The runtime presents into the game window (a child window or, under
+	// Wayland, a sub-surface), not into a window of its own.
+	bool shows_in_game_window() const { return overlay.exists(); }
+	bool shows_in_wayland_window() const { return overlay.is_wayland(); }
+#if defined(__linux__) && !defined(__ANDROID__)
+	// The Wayland sub-surface's last frame may still cover the game window.
+	bool wayland_covers_window() const { return overlay.wayland_covers_window(); }
+	// Under Wayland: whether the game window is on the 3D display, and on no
+	// other monitor (the one output the sub-surface is on has the panel's
+	// pixel size).
+	enum class WaylandPlace { UNKNOWN, ON_PANEL, ELSEWHERE };
+	WaylandPlace get_wayland_place(const dxr::DisplayInfo &p_info) const;
+#endif
 	// Events since the last call (the interface turns them into signals).
 	void take_events(std::vector<dxr::SessionEvent> &r_events);
 
@@ -138,10 +154,61 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
+	void show_overlay();
+	void uncover_overlay();
+	void locate_frame(); // this frame's render region and views
+	void locate_late(); // the same, when the camera asks in the frame DisplayXR started in
+	bool located_late = false;
+	// The child window shows covered since interface_started(), until Godot
+	// has submitted the first frames with an XR viewport in them.
+	bool overlay_covered = false;
+	bool covered_child_shown = false; // show_covered(): the runtime presents into it meanwhile
+	int covered_frames = 0; // of those, still to come before the last one
+	bool xr_viewport_drawn = false; // in this frame, with views Godot submits too
+	// Meanwhile the game window keeps its last 2D image.
+	bool game_window_held = false;
+	void hold_game_window();
+	void release_game_window();
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)
 	XrXlibWindowBindingCreateInfoDXR window_binding = {};
+	// Under Wayland: the game window's sub-surface (dxr_overlay_wayland.cpp).
+	// Spec 2 chains the surface's size, which the weave needs to be 1:1.
+	static constexpr uint32_t WAYLAND_BINDING_MIN_SPEC = 2;
+	bool ext_wayland_binding = false;
+	uint32_t wayland_binding_spec = 0;
+	uint64_t session_serial = 0; // counts the sessions created
+	uint64_t wayland_drop_serial = 0; // the session the sub-surface goes after
+	void schedule_wayland_weave_drop();
+	void drop_wayland_weave();
+	// After a hide of the shown sub-surface: watched until it no longer
+	// covers the game window. After a loss, the time the runtime gets to
+	// present its one pixel, since the hide or its last frame, before it is
+	// unmapped.
+	static constexpr uint64_t WAYLAND_LOSS_UNMAP_USEC = 1000000;
+	uint64_t wayland_watch_since = 0; // Time ticks, usec
+	uint64_t wayland_watch_serial = 0;
+	bool wayland_watching = false;
+	// A runtime that presents nothing for frames without layers (one with no
+	// repaint thread) never takes the hide: the plugin commits it then, once.
+	static constexpr uint64_t WAYLAND_HIDE_COMMIT_USEC = 300000;
+	uint64_t wayland_hide_since = 0; // Time ticks, usec
+	bool wayland_hide_committed = false;
+	void watch_wayland_hide();
+	void check_wayland_hide();
+	bool wayland_lens_off = false; // turned off with the hide
+	void set_wayland_lens(bool p_on);
+	// "the runtime presents at" is said once the size has held a while (not
+	// every frame of a resize).
+	static constexpr int WAYLAND_LOG_QUIET_FRAMES = 30;
+	int wayland_log_quiet = -1; // frames since the last change; -1 = said
+	XrWaylandSurfaceBindingCreateInfoDXR wayland_binding = {};
+	XrWaylandSurfaceGeometryDXR wayland_geometry = {};
+	PFN_xrSetWaylandSurfaceGeometryDXR set_wayland_geometry = nullptr;
+	bool wayland_geometry_failed = false; // said once
+	uint32_t wayland_refresh_sent = 0; // mHz, 0 = not sent
+	void update_wayland_geometry();
 #elif defined(__APPLE__)
 	XrCocoaWindowBindingCreateInfoDXR window_binding = {};
 #endif
@@ -152,6 +219,9 @@ private:
 	dxr::FrameViews frame_views;
 	DisplayXRFeatures features;
 	Size2i render_size = Size2i(0, 0);
+#if defined(__linux__) && !defined(__ANDROID__)
+	int wayland_shown_frames = 0; // since the sub-surface shows, up to WAYLAND_SETTLE_FRAMES
+#endif
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED; // the display position the window was last placed for
 
 	std::vector<dxr::SessionEvent> pending_events;

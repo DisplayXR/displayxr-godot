@@ -39,11 +39,19 @@ env.Append(CPPPATH=["src/", "src/thirdparty/"])
 env.Append(CPPDEFINES=["XR_NO_PROTOTYPES"])
 if env["platform"] == "windows":
     env.Append(CPPDEFINES=["WIN32_LEAN_AND_MEAN", "NOMINMAX"])
-    env.Append(LIBS=["d3d12", "dxgi", "user32", "advapi32", "shell32", "ole32"])
+    env.Append(LIBS=["d3d12", "dxgi", "user32", "gdi32", "advapi32", "shell32", "ole32"])
 elif env["platform"] == "linux":
     # libX11 is loaded at run time (dlopen), so the plugin needs no X11 to
     # build or to load.
     env.Append(LIBS=["dl"])
+    # Export the entry points only. The library carries its own libstdc++
+    # (use_static_cpp), whose locale ids are "unique" symbols: glibc shares
+    # those between all libraries in the process, RTLD_LOCAL or not. Exported,
+    # they mixed up the system's libstdc++, which arrives with the runtime,
+    # and the game crashed at the first number a library wrote to a C++
+    # stream. nodelete: glibc also kept the library loaded for them, and it
+    # stays so.
+    env.Append(LINKFLAGS=["-Wl,--version-script=" + File("src/linux_exports.map").abspath, "-Wl,-z,nodelete"])
 elif env["platform"] == "macos":
     # The child view (dxr_overlay_cocoa.mm), built without ARC.
     # CoreGraphics for the screen lookup (dxr_platform_cocoa.mm), Metal for
@@ -110,5 +118,8 @@ else:
         "project/addons/displayxr/bin/libdisplayxr{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
         source=sources,
     )
+
+if env["platform"] == "linux":
+    Depends(library, "src/linux_exports.map")
 
 Default(library)

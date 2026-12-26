@@ -1,0 +1,9 @@
+/* What the Linux library exports (SConstruct): its entry point, and what the
+   Vulkan loader looks up for the window capture layer (dxr_wayland_capture.cpp). */
+{
+global:
+	displayxr_library_init;
+	dxr_godot_vkNegotiateLoaderLayerInterfaceVersion;
+local:
+	*;
+};

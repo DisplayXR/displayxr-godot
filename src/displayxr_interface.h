@@ -114,6 +114,13 @@ public:
 	void set_mode_switch_seconds(float p_seconds) { mode_switch.configure(p_seconds); }
 	float get_mode_switch_seconds() const { return mode_switch.get_seconds(); }
 	Dictionary get_display_info() const;
+	// The runtime presents into the game window, not into a window of its own.
+	bool shows_in_game_window() const;
+	// The game window is minimized (what Godot knows of it): it cannot draw.
+	static bool is_game_window_minimized();
+	// Puts the game's V-Sync back once the Wayland sub-surface no longer
+	// covers the game window, if the session's end left it for then.
+	void restore_vsync_if_uncovered();
 	bool is_eye_tracking() const { return active_views().is_tracking(); }
 	EyeTrackingMode get_eye_tracking_mode() const;
 	bool request_eye_tracking_mode(EyeTrackingMode p_mode);
@@ -230,8 +237,13 @@ private:
 	void emit_session_events(const std::vector<dxr::SessionEvent> &p_events);
 	void set_eye_tracking_signalled(bool p_tracking);
 	void apply_queued_requests();
+	// A start while the game already shows in 2D (again after a stop, or from
+	// a script): the views begin flat, and update_mode_switch() eases them in.
+	void begin_flat_start();
 	// Advances the smooth 2D/3D switch (real time) and sends its request.
 	void update_mode_switch();
+	// Puts the switch's factor into the rig the views are located with.
+	void apply_rig();
 	// While the main window renders XR, Godot sizes its viewport to the
 	// render target without a stretch, but mouse events stay in window
 	// pixels. A global canvas transform of window / render target brings
@@ -290,6 +302,13 @@ private:
 	bool initialized = false;
 	bool openxr_module = false;
 	bool vsync_changed = false;
+	bool vsync_for_wayland_weave = false; // changed for the Wayland sub-surface
+	bool vsync_restore_deferred = false; // the session ended while the sub-surface covered the window
+	int vsync_mailbox_frames = 0; // frames mailbox has held since it was set
+	bool vsync_mailbox_held = false; // it held once in this session: the driver has it
+	int vsync_retries = 0; // times it was set again before it ever held
+	bool vsync_game_enabled = false; // V-Sync on was seen then: the game's choice if mailbox holds now
+	void keep_wayland_vsync();
 	DisplayServer::VSyncMode previous_vsync = DisplayServer::VSYNC_ENABLED;
 	Rect2i window_placed = dxr::WINDOW_NOT_PLACED;
 	// When the runtime stopped the plugin's own session (ticks, ms), -1 while
@@ -304,9 +323,11 @@ private:
 	// last requested until the runtime reports it (-1 none).
 	dxr::ModeSwitch mode_switch;
 	uint64_t mode_switch_ticks_usec = 0;
-	// When the minimized window could draw again (0: not since a minimize).
+	// Flat since then, before the 3D eases in: the minimized window could draw
+	// again, or DisplayXR started over a 2D picture (0: no hold).
 	uint64_t restored_usec = 0;
 	bool minimized_seen = false;
+	int start_hold_frames = 0; // frames until that hold counts, after a start
 	int mode_requested = -1;
 	bool root_canvas_set = false;
 	Transform2D root_canvas_saved; // the root's own global canvas transform
@@ -364,7 +385,9 @@ private:
 	uint32_t failed_views = 0;
 
 	// This frame.
-	dxr::RigParams rig;
+	dxr::RigParams rig_unscaled; // as set_rig() got it
+	dxr::RigParams rig; // with the 2D/3D switch's factor in it
+	float rig_factor = 1.0f; // that factor
 	dxr::FrameViews frame_views;
 	bool rendered = false;
 	bool signalled_eye_tracking = false;

@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- Linux: the game no longer crashes while Godot's OpenXR module loads the
+  runtime. The plugin exported the libstdc++ it carries, and glibc then shared
+  its locale ids with the system's libstdc++, which arrives with the runtime:
+  a runtime library that wrote a number to a C++ stream called into the wrong
+  object. The Linux library now exports its entry points only, and CI checks
+  it. (With 0.1.0, start the game with `LD_PRELOAD=libstdc++.so.6`.)
+- Linux, Wayland: the 3D image goes into a sub-surface of the game window
+  (`XR_DXR_wayland_surface_binding` spec 2), so the runtime no longer opens a
+  second window. The plugin finds the window through a Vulkan layer it sets
+  for Godot's Vulkan instance once the OpenXR instance is made
+  (`VK_ADD_LAYER_PATH`, or `VK_LAYER_PATH` with the loader's own folders on a
+  loader older than 1.3.207 or in front of a `VK_LAYER_PATH` already set),
+  and only for a game that runs on Wayland outside
+  the editor's Game tab. The size and refresh follow the game window. With
+  `move_to_display` on, the runtime's GNOME Shell extension moves the window
+  to the 3D display (a Wayland window cannot move itself; without the
+  extension, move it by hand), and with `fullscreen_on_display` on it goes
+  fullscreen there. While the session runs,
+  Godot's V-Sync is mailbox: the runtime's surface covers Godot's, which then
+  gets no frame callbacks. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns it off.
+- Starting DisplayXR again while the game runs no longer shows a frame with a
+  wider view than the camera's.
+- README: Linux offers Vulkan only (no OpenGL binding in the runtime); on
+  Android, where the runtime opens its own view, the display zone and the
+  depth cursor follow the game window's pixels.
+- `get_display_info()` has a `window` key: `"game"` when the runtime
+  presents into the game window, `"runtime"` when it shows the 3D image in a
+  window of its own (also before DisplayXR has a session).
+- The features test skips the zone's render size check and the depth cursor
+  checks when the runtime has its own window (`window` is `"runtime"`), and
+  the depth cursor checks under Wayland when the mouse could not be moved to
+  the body (the pointer is not over the game window, or Godot's warp did not
+  land); it says which. With the 3D image in the game window, a 0 x 0 render
+  size fails.
+
+## [0.1.0] - 2026-12-18
+
 First version.
 
 - GDExtension for Godot 4.8 or later on Windows, Direct3D 12 (Forward+ and Mobile).

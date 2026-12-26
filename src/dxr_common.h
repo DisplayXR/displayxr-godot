@@ -16,6 +16,7 @@
 #include <openxr/XR_DXR_display_info.h>
 #include <openxr/XR_DXR_view_rig.h>
 #include <openxr/XR_DXR_win32_window_binding.h>
+#include <openxr/XR_DXR_wayland_surface_binding.h>
 #include <openxr/XR_DXR_xlib_window_binding.h>
 
 #include <godot_cpp/variant/string.hpp>

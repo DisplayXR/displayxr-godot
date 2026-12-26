@@ -7,6 +7,7 @@
 #include "displayxr_window_ui.h"
 #include "dxr_platform.h"
 #include "dxr_settings.h"
+#include "dxr_wayland.h"
 
 #include <godot_cpp/classes/canvas_layer.hpp>
 #include <godot_cpp/classes/control.hpp>
@@ -45,6 +46,19 @@ constexpr float DEFAULT_MODE_SWITCH_SECONDS = 0.18f;
 // eases in: Windows plays its restore animation from a snapshot of the window
 // meanwhile, and an ease that ran then was over before the window showed.
 constexpr uint64_t RESTORE_HOLD_USEC = 300000;
+// A start over a 2D picture holds and eases in the same way. The hold counts
+// from the second frame with views: Godot rebuilds the render target in the
+// first, which can take 0.1 s or more.
+constexpr int START_HOLD_FRAMES = 2;
+
+// Wayland: mailbox V-Sync that held this many frames was there to hold.
+constexpr int VSYNC_HELD_FRAMES = 10;
+constexpr int VSYNC_MAX_RETRIES = 3;
+
+// The game already shows its own image, in 2D: not so while it launches.
+bool is_game_showing() {
+	return Engine::get_singleton()->get_frames_drawn() > 0;
+}
 
 // Render target changes (window resize, 2D/3D switch) take effect once the
 // wanted size has been stable this many frames, so a window drag does not
@@ -258,6 +272,13 @@ bool DisplayXRInterface::_initialize() {
 		teardown();
 		return false;
 	}
+	if (is_game_showing()) {
+		// Making the session takes a while, and the child window is empty
+		// until the runtime presents the first frames.
+		overlay.show_covered();
+	} else {
+		overlay.show();
+	}
 
 #ifdef _WIN32
 	if (!session.create_session_d3d12(d3d_device, d3d_queue, overlay.get_hwnd())) {
@@ -266,6 +287,7 @@ bool DisplayXRInterface::_initialize() {
 	}
 #endif
 	features.attach(&session, &frame_views, feature_extensions);
+	begin_flat_start();
 
 	add_rig_tracker(StringName("head"));
 	// Hands and controllers: action set, bindings, attach, trackers.
@@ -301,6 +323,7 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 
 	openxr_module = true;
 	initialized = true;
+	begin_flat_start();
 	p_extension->interface_started();
 	if (p_extension->get_session().is_session_running()) {
 		// Godot's session ran before the interface started: its start event
@@ -312,6 +335,17 @@ bool DisplayXRInterface::initialize_on_openxr_module(DisplayXROpenXRExtension *p
 	}
 	dxr::log_info("started on Godot's OpenXR module (", RenderingServer::get_singleton()->get_current_rendering_driver_name(), ", plugin ", DXR_PLUGIN_VERSION, ").");
 	return true;
+}
+
+void DisplayXRInterface::begin_flat_start() {
+	if (!is_game_showing()) {
+		return; // no 2D picture to ease from
+	}
+	mode_switch.snap(0.0f);
+	start_hold_frames = START_HOLD_FRAMES;
+	// The last rig, flat, until the rig node sends its own: a script that
+	// starts the interface itself renders a frame first.
+	apply_rig();
 }
 
 void DisplayXRInterface::add_rig_tracker(const StringName &p_name) {
@@ -332,15 +366,92 @@ void DisplayXRInterface::set_vsync_for_session(bool p_running) {
 	if (!ds) {
 		return;
 	}
-	if (p_running && !vsync_changed && get_setting_bool(SETTING_DISABLE_VSYNC, true)) {
+	// Under Wayland the runtime's sub-surface covers the game window's own
+	// surface, and a compositor sends a covered surface no frame callbacks
+	// (Mutter). Godot's present waits for them in FIFO mode (V-Sync on, or
+	// off where the compositor offers no tearing and Godot falls back to it),
+	// and its emulated V-Sync for a second: mailbox never waits for one.
+	const DisplayXROpenXRExtension *ext = openxr_module ? DisplayXROpenXRExtension::get_singleton() : nullptr;
+	const bool wayland_weave = ext && ext->shows_in_wayland_window();
+	const DisplayServer::VSyncMode session_mode = wayland_weave ? DisplayServer::VSYNC_MAILBOX : DisplayServer::VSYNC_DISABLED;
+	if (p_running) {
+		vsync_restore_deferred = false; // running again: the session's mode stays
+	}
+	if (p_running && !vsync_changed && (wayland_weave || get_setting_bool(SETTING_DISABLE_VSYNC, true))) {
 		previous_vsync = ds->window_get_vsync_mode(0);
-		if (previous_vsync != DisplayServer::VSYNC_DISABLED) {
-			ds->window_set_vsync_mode(DisplayServer::VSYNC_DISABLED, 0);
+		vsync_for_wayland_weave = wayland_weave; // also if mailbox is the game's own: kept so
+		vsync_mailbox_frames = 0;
+		vsync_mailbox_held = false;
+		vsync_retries = 0;
+		vsync_game_enabled = false;
+		if (previous_vsync != session_mode) {
+			ds->window_set_vsync_mode(session_mode, 0);
 			vsync_changed = true;
+			if (wayland_weave) {
+				dxr::log_info("Wayland: V-Sync is mailbox while the session runs (the 3D image covers the game window's own surface).");
+			}
 		}
-	} else if (!p_running && vsync_changed) {
+	} else if (!p_running && !vsync_changed) {
+		vsync_for_wayland_weave = false;
+	} else if (!p_running) {
+#if defined(__linux__) && !defined(__ANDROID__)
+		// The game's own mode can wait for frame callbacks: not while the
+		// sub-surface's last frame still covers the window. The wrapper calls
+		// restore_vsync_if_uncovered() once it does not.
+		const DisplayXROpenXRExtension *wrapper = DisplayXROpenXRExtension::get_singleton();
+		if (vsync_for_wayland_weave && wrapper && wrapper->wayland_covers_window()) {
+			vsync_restore_deferred = true;
+			return;
+		}
+#endif
 		ds->window_set_vsync_mode(previous_vsync, 0);
 		vsync_changed = false;
+		vsync_for_wayland_weave = false;
+		vsync_restore_deferred = false;
+	}
+}
+
+void DisplayXRInterface::keep_wayland_vsync() {
+	// A game that sets its V-Sync while the session runs (an options menu)
+	// would wait for frame callbacks that do not come (above): its choice is
+	// kept for the end of the session, and mailbox stays until then.
+	if (!vsync_for_wayland_weave || vsync_restore_deferred) {
+		return;
+	}
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const DisplayServer::VSyncMode mode = ds->window_get_vsync_mode(0);
+	if (mode == DisplayServer::VSYNC_MAILBOX) {
+		if (vsync_mailbox_frames < VSYNC_HELD_FRAMES && ++vsync_mailbox_frames == VSYNC_HELD_FRAMES) {
+			vsync_mailbox_held = true;
+			if (vsync_game_enabled) {
+				previous_vsync = DisplayServer::VSYNC_ENABLED;
+				vsync_game_enabled = false;
+			}
+		}
+		return;
+	}
+	if (mode == DisplayServer::VSYNC_ENABLED && !vsync_mailbox_held) {
+		// Set by the game, or by Godot, which falls back to it at once where
+		// there is no mailbox: then trying again does not help.
+		if (vsync_retries >= VSYNC_MAX_RETRIES) {
+			return;
+		}
+		vsync_retries++;
+		vsync_game_enabled = true;
+	} else {
+		previous_vsync = mode;
+		vsync_game_enabled = false;
+	}
+	ds->window_set_vsync_mode(DisplayServer::VSYNC_MAILBOX, 0);
+	vsync_changed = true;
+	vsync_mailbox_frames = 0;
+	dxr::log_info("Wayland: the game's new V-Sync mode applies when DisplayXR stops; it is mailbox until then.");
+}
+
+void DisplayXRInterface::restore_vsync_if_uncovered() {
+	if (vsync_restore_deferred) {
+		vsync_restore_deferred = false;
+		set_vsync_for_session(false);
 	}
 }
 
@@ -414,6 +525,7 @@ void DisplayXRInterface::teardown() {
 	mode_switch_ticks_usec = 0;
 	restored_usec = 0;
 	minimized_seen = false;
+	start_hold_frames = 0;
 	mode_requested = -1;
 	rig_tracker_name = StringName("head");
 	queued_display_mode = -1;
@@ -452,14 +564,95 @@ void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
 	rs->viewport_set_size(viewport, texture->get_width(), texture->get_height(), 1);
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// Under Wayland the window goes fullscreen once it is on the 3D display, not
+// where it is: elsewhere it serves no 3D, and a fullscreen window on another
+// monitor need not have the panel's shape, so for a few frames the runtime
+// would get a window whose size is no scale of the one it presents at. Set
+// when the runtime says where the panel is (each session), cleared once done.
+static bool wayland_fullscreen_pending = false;
+
+static void fullscreen_once_on_panel_wayland(const dxr::DisplayInfo &p_info) {
+	const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+	if (!ext || !ext->shows_in_wayland_window()) {
+		wayland_fullscreen_pending = false;
+		return;
+	}
+	if (ext->get_wayland_place(p_info) != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
+		return;
+	}
+	wayland_fullscreen_pending = false;
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const DisplayServer::WindowMode mode = ds->window_get_mode(0);
+	if (mode != DisplayServer::WINDOW_MODE_FULLSCREEN && mode != DisplayServer::WINDOW_MODE_EXCLUSIVE_FULLSCREEN) {
+		ds->window_set_mode(DisplayServer::WINDOW_MODE_FULLSCREEN, 0);
+		dxr::log_info("the window is on the 3D display: it goes fullscreen.");
+	}
+}
+
+// The 3D display's top-left in the compositor's coordinates, which Godot's
+// screen positions are in under Wayland; the runtime's rect is in X11's. It is
+// the one screen of the panel's pixel size; with two of them it is not known
+// which.
+static bool find_panel_wayland(const dxr::DisplayInfo &p_info, Vector2i &r_origin) {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const Vector2i size((int32_t)p_info.pixel_width, (int32_t)p_info.pixel_height);
+	int found = 0;
+	for (int i = 0; i < ds->get_screen_count(); i++) {
+		if (ds->screen_get_size(i) == size) {
+			r_origin = ds->screen_get_position(i);
+			found++;
+		}
+	}
+	return found == 1;
+}
+
+static void log_move_by_hand_wayland(const char *p_why) {
+	dxr::log_info("a Wayland window cannot place itself (", p_why, "); move the window to the 3D display (in GNOME: Super+Shift+an arrow key)",
+			wayland_fullscreen_pending ? ", where it goes fullscreen." : ".");
+}
+
+static void report_move_wayland() {
+	const char *why = "";
+	switch (dxr::take_wayland_window_move(why)) {
+		case dxr::WaylandMove::MOVED:
+			dxr::log_info("moved the window to the 3D display, through the runtime's GNOME Shell extension.");
+			break;
+		case dxr::WaylandMove::NOT_MOVED:
+			dxr::log_info("the runtime's GNOME Shell extension did not move the window: ", why);
+			log_move_by_hand_wayland("only GNOME Shell with that extension moves it");
+			break;
+		default:
+			break;
+	}
+}
+#endif
+
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	// Acted on once per desktop position: when the runtime first knows it, and
 	// again if the panel moves (another monitor layout, a hotplug).
 	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
-	if (!info.has_desktop_origin || where == r_placed) {
+	if (!info.has_desktop_origin) {
 		return;
 	}
+	if (where == r_placed) {
+#if defined(__linux__) && !defined(__ANDROID__)
+		report_move_wayland();
+		if (wayland_fullscreen_pending) {
+			fullscreen_once_on_panel_wayland(info);
+		}
+#endif
+		return;
+	}
+#if defined(__linux__) && !defined(__ANDROID__)
+	const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+	const bool in_wayland_window = ext && ext->shows_in_wayland_window();
+	if (in_wayland_window && ext->get_wayland_place(info) == DisplayXROpenXRExtension::WaylandPlace::UNKNOWN) {
+		return; // asked again next frame
+	}
+	wayland_fullscreen_pending = false;
+#endif
 	r_placed = where;
 	if (!get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
 		return;
@@ -497,9 +690,30 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 	const int screen = dxr::screen_at_desktop_point(panel.x, panel.y);
 #else
 	// On X11 Godot's screen positions are the desktop's physical pixels, as
-	// the runtime's rect is. Wayland does not let a window place itself.
+	// the runtime's rect is. Wayland does not let a window place itself: the
+	// runtime's GNOME Shell extension moves it, or else the user (in GNOME,
+	// Super+Shift+an arrow key moves a window to the next monitor). It goes
+	// fullscreen once it is on the 3D display. Fullscreen, the 3D image covers
+	// the panel 1:1.
 	if (ds->get_name() != "X11") {
-		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display.");
+		// Only when the 3D image is in the game window: else the runtime's own
+		// window shows it, and the game window stays as it is.
+		if (!in_wayland_window) {
+			return;
+		}
+		Vector2i origin;
+		if (!find_panel_wayland(info, origin)) {
+			// Nor is it clear then whether the window is there already.
+			log_move_by_hand_wayland("which monitor is the 3D display is not clear");
+			return;
+		}
+		wayland_fullscreen_pending = get_setting_bool(SETTING_FULLSCREEN, true);
+		if (ext->get_wayland_place(info) != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
+			dxr::request_wayland_window_move(origin.x, origin.y);
+		}
+		if (wayland_fullscreen_pending) {
+			fullscreen_once_on_panel_wayland(info);
+		}
 		return;
 	}
 	int screen = -1;
@@ -754,6 +968,24 @@ void DisplayXRInterface::apply_queued_requests() {
 	}
 }
 
+bool DisplayXRInterface::is_game_window_minimized() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds) {
+		return false;
+	}
+#if defined(__linux__) && !defined(__ANDROID__)
+	// Under Wayland window_can_draw() is false one second after the last frame
+	// callback, and the 3D image over the game window stops those: it says
+	// nothing there. (Godot knows of a minimize only when the game minimized
+	// itself: xdg-shell does not tell.)
+	static const bool wayland = ds->get_name() == "Wayland";
+	if (wayland) {
+		return ds->window_get_mode(DisplayServer::MAIN_WINDOW_ID) == DisplayServer::WINDOW_MODE_MINIMIZED;
+	}
+#endif
+	return !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+}
+
 void DisplayXRInterface::update_mode_switch() {
 	const uint64_t now = Time::get_singleton()->get_ticks_usec();
 	const float delta = mode_switch_ticks_usec ? (float)((double)(now - mode_switch_ticks_usec) * 1.0e-6) : 0.0f;
@@ -762,12 +994,15 @@ void DisplayXRInterface::update_mode_switch() {
 	// switch or while a request waits for the runtime (a request made while
 	// minimized waits until the window shows again), so that a restore is
 	// never missed.
-	DisplayServer *ds = DisplayServer::get_singleton();
-	const bool minimized = ds && !ds->window_can_draw(DisplayServer::MAIN_WINDOW_ID);
+	const bool minimized = is_game_window_minimized();
 	if (minimized) {
 		minimized_seen = true;
 	} else if (minimized_seen) {
 		minimized_seen = false;
+		restored_usec = now;
+	}
+	if (start_hold_frames > 0 && is_session_running() && active_views().is_valid()) {
+		start_hold_frames--;
 		restored_usec = now;
 	}
 	if (restored_usec && now - restored_usec >= RESTORE_HOLD_USEC) {
@@ -778,8 +1013,9 @@ void DisplayXRInterface::update_mode_switch() {
 		// the canvas centre, as the switch to 2D leaves it), and while the
 		// window is minimized (the runtime drops the lens and, unreported,
 		// restores it on the next frame shown), 1 in 3D, eased in; after a
-		// restore, once RESTORE_HOLD_USEC have passed.
-		if (!is_display_3d() || minimized || restored_usec) {
+		// restore or a start over a 2D picture, once RESTORE_HOLD_USEC have
+		// passed.
+		if (!is_display_3d() || minimized || restored_usec || start_hold_frames > 0) {
 			if (mode_switch.get_factor() != 0.0f) {
 				mode_switch.snap(0.0f);
 			}
@@ -987,6 +1223,10 @@ void DisplayXRInterface::_process() {
 		return;
 	}
 	update_mode_switch();
+	if (mode_switch.get_factor() != rig_factor) {
+		apply_rig(); // also with no rig node, which sends its rig every frame
+	}
+	keep_wayland_vsync();
 	if (openxr_module) {
 		// Godot's OpenXR module runs the frame (the wrapper locates the views);
 		// only pass the events on.
@@ -1122,7 +1362,11 @@ void DisplayXRInterface::_end_frame() {
 	frame_layers.push_back((const XrCompositionLayerBaseHeader *)&layer);
 	frame_layers.insert(frame_layers.end(), window_layers.get_layers(), window_layers.get_layers() + window_layers.get_count());
 	if (session.end_frame(frame_layers.data(), (uint32_t)frame_layers.size())) {
-		if (frames_submitted++ == 0) {
+		frames_submitted++;
+		if (frames_submitted == 2) {
+			overlay.uncover(); // the runtime has had the first one to present
+		}
+		if (frames_submitted == 1) {
 			dxr::log_info("first frame submitted (", render_size.x, " x ", render_size.y, ", ", (int64_t)view_count, " view(s)).");
 		}
 	}
@@ -1233,12 +1477,17 @@ void DisplayXRInterface::collect_window_layers(std::vector<dxr::WindowLayerSourc
 }
 
 void DisplayXRInterface::set_rig(const dxr::RigParams &p_rig) {
-	rig = p_rig;
+	rig_unscaled = p_rig;
+	apply_rig();
+}
+
+void DisplayXRInterface::apply_rig() {
 	// The smooth 2D/3D switch ramps the disparity, and the views' centre to
 	// the canvas centre, where 2D frames them.
-	const float factor = mode_switch.get_factor();
-	rig.ipd_factor *= factor;
-	rig.parallax_factor *= factor;
+	rig_factor = mode_switch.get_factor();
+	rig = rig_unscaled;
+	rig.ipd_factor *= rig_factor;
+	rig.parallax_factor *= rig_factor;
 	if (DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton()) {
 		ext->set_rig(rig);
 	}
@@ -1306,12 +1555,21 @@ bool DisplayXRInterface::request_display_mode(bool p_3d) {
 	return sent;
 }
 
+bool DisplayXRInterface::shows_in_game_window() const {
+	if (openxr_module) {
+		const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+		return ext && ext->shows_in_game_window();
+	}
+	return overlay.exists();
+}
+
 Dictionary DisplayXRInterface::get_display_info() const {
 	const dxr::Session &s = active_session();
 	const Size2i size = active_render_size();
 	// Rebuilt only when something it reports changed.
 	const uint64_t key = ((uint64_t)s.get_info_generation() << 32) ^ ((uint64_t)(uint32_t)size.x << 16) ^ (uint64_t)(uint32_t)size.y ^
-			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0);
+			((uint64_t)active_view_count() << 60) ^ (openxr_module ? 1ull << 63 : 0) ^ (initialized ? 1ull << 62 : 0) ^
+			(shows_in_game_window() ? 1ull << 59 : 0);
 	// A copy: a Dictionary is shared, and a script's changes must not reach
 	// the cache.
 	if (key == display_info_key && root_3d_generation == display_info_root_3d && !display_info_cache.is_empty()) {
@@ -1362,6 +1620,7 @@ Dictionary DisplayXRInterface::get_display_info() const {
 	info["render_size"] = size;
 	info["view_count"] = (int64_t)active_view_count();
 	info["path"] = openxr_module ? "openxr_module" : "d3d12_direct";
+	info["window"] = shows_in_game_window() ? "game" : "runtime";
 	if (root_3d_overridden) {
 		Dictionary render_3d;
 		render_3d["scaling_3d_scale"] = root_3d_pushed.scale;

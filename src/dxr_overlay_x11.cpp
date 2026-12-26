@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The child window on X11 (desktop Linux), for XR_DXR_xlib_window_binding.
+// Under Wayland the OverlayWindow is a sub-surface instead, made by
+// create_in_wayland_window() (dxr_overlay_wayland.cpp); the calls below hand
+// over to it then.
 //
 // libX11 is loaded at run time, as Godot loads it, so the plugin builds
 // without X11 headers and loads where there is no X11 (Wayland, headless):
@@ -140,6 +143,31 @@ bool load_xlib() {
 		log_warn("libX11 lacks a function the child window needs; the runtime opens its own window.");
 	}
 	return xlib_loaded;
+}
+
+// The Shape extension (libXext): a window with an empty bounding shape is
+// mapped, and the runtime presents into it, but nothing of it shows. Without
+// it a covered child window stays unmapped.
+struct Xshape {
+	int (*XShapeQueryExtension)(void *, int *, int *);
+	void (*XShapeCombineRectangles)(void *, XWindow, int, int, int, void *, int, int, int);
+	void (*XShapeCombineMask)(void *, XWindow, int, int, int, unsigned long, int);
+};
+constexpr int SHAPE_SET = 0;
+constexpr int SHAPE_BOUNDING = 0;
+Xshape shape = {};
+
+bool load_shape(void *p_display) {
+	static const bool available = [p_display]() {
+		void *lib = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
+		int event_base = 0;
+		int error_base = 0;
+		return lib && load_symbol(lib, shape.XShapeQueryExtension, "XShapeQueryExtension") &&
+				load_symbol(lib, shape.XShapeCombineRectangles, "XShapeCombineRectangles") &&
+				load_symbol(lib, shape.XShapeCombineMask, "XShapeCombineMask") &&
+				shape.XShapeQueryExtension(p_display, &event_base, &error_base);
+	}();
+	return available;
 }
 
 void *open_display() {
@@ -351,14 +379,42 @@ bool OverlayWindow::create_in_game_window() {
 }
 
 void OverlayWindow::show() {
+	if (wl_surface_) {
+		show_wayland();
+		return;
+	}
 	if (window && display) {
 		ErrorTrap trap;
+		if (covered) {
+			shape.XShapeCombineMask(display, (XWindow)window, SHAPE_BOUNDING, 0, 0, 0 /* None: the whole window */, SHAPE_SET);
+			covered = false;
+		}
 		x.XMapWindow(display, (XWindow)window);
 		x.XSync(display, X_FALSE);
 	}
 }
 
+bool OverlayWindow::show_covered() {
+	if (wl_surface_ || !window || !display || !load_shape(display)) {
+		return false;
+	}
+	ErrorTrap trap;
+	shape.XShapeCombineRectangles(display, (XWindow)window, SHAPE_BOUNDING, 0, 0, nullptr, 0, SHAPE_SET, 0);
+	covered = true;
+	x.XMapWindow(display, (XWindow)window);
+	x.XSync(display, X_FALSE);
+	return true;
+}
+
+void OverlayWindow::uncover() {
+	show();
+}
+
 void OverlayWindow::hide() {
+	if (wl_surface_) {
+		hide_wayland();
+		return;
+	}
 	if (window && display) {
 		ErrorTrap trap;
 		x.XUnmapWindow(display, (XWindow)window);
@@ -367,6 +423,7 @@ void OverlayWindow::hide() {
 }
 
 void OverlayWindow::destroy() {
+	destroy_wayland();
 	if (window && display) {
 		// A game window that is already gone took the child with it.
 		ErrorTrap trap;
@@ -375,12 +432,17 @@ void OverlayWindow::destroy() {
 	}
 	window = 0;
 	parent = 0;
+	covered = false;
 	display = nullptr; // the connection itself stays open (see the top)
 	width = 0;
 	height = 0;
 }
 
 void OverlayWindow::sync_to_parent(int32_t &r_width, int32_t &r_height) {
+	if (wl_surface_) {
+		sync_wayland(r_width, r_height);
+		return;
+	}
 	r_width = 0;
 	r_height = 0;
 	if (!window || !parent || !display) {

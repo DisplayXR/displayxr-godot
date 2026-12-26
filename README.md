@@ -410,7 +410,7 @@ func _ready() -> void:
 | `is_session_running()` | `true` while the OpenXR session runs. |
 | `call_when_running(callable)` | Calls it now if the session runs, else once when it starts (`session_started`). |
 | `is_display_3d()` | `true` while the display is in a 3D mode. |
-| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too; after a restore, once the window has shown for 0.3 s. A window covered by others (Show Desktop) gets its 3D back from the runtime with no event, so that one does not ease. The answer arrives as a signal. Before the session runs, the request waits for it. |
+| `request_display_mode(mode_3d: bool)` | Starts a smooth switch: from 3D the stereo (eye separation and head parallax) eases to flat, then the display goes 2D; to 3D the display switches first, then the stereo eases in. A switch to 3D the app did not ask for (another app, a restore from minimized) eases in too, and so does the 3D when DisplayXR starts over the game's 2D picture (stopped and started again, or started later from a script); after a restore or such a start, once the window has shown for 0.3 s. A window covered by others (Show Desktop) gets its 3D back from the runtime with no event, so that one does not ease. The answer arrives as a signal. Before the session runs, the request waits for it. |
 | `is_mode_switching()` | `true` while a switch eases in or out. |
 | `mode_switch_seconds` | Property: how long the easing takes (0.18 s; 0 = at once). |
 | `get_display_info()` | Dictionary, see below. |
@@ -438,6 +438,7 @@ func _ready() -> void:
 | `can_capture_atlas` | `true` if `capture_atlas()` works with this runtime. |
 | `render_size`, `view_count` | The render target Godot draws each view into now, and how many views. On the plugin's own session with `keep_2d_size` the 3D scene renders at `render_size` times `render_3d.scaling_3d_scale`. |
 | `path` | `"openxr_module"` or `"d3d12_direct"`. |
+| `window` | `"game"` when the runtime presents into the game window, `"runtime"` when it shows the 3D image in a window of its own (on Android, and where the plugin could not bind the game window), and before DisplayXR has a session. |
 | `render_3d` | Only while the plugin renders the main viewport's 3D scene with other settings than the game's own: `scaling_3d_scale`, `scaling_3d_mode`, `texture_mipmap_bias` and `screen_space_aa`, as Godot renders with them now (see [2D units](#2d-units) and [Limitations](#limitations)). The main viewport's own properties keep the game's values. |
 
 | Signal | When |
@@ -769,7 +770,7 @@ with `adb logcat`: the plugin's lines are under Godot's `godot` tag, with the
 |---|---|---|
 | `displayxr/window/move_to_display` | on | Move the game window to the 3D display at start, or once the runtime knows where the display is. |
 | `displayxr/window/fullscreen_on_display` | on | Make it fullscreen there. |
-| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). |
+| `displayxr/rendering/disable_vsync` | on | Turn Godot's vsync off while the session runs (the runtime paces frames). Under Wayland with the 3D image in the game window, vsync is mailbox while the session runs, whatever this says (the runtime's surface covers Godot's, which then gets no frame callbacks); the game's own mode comes back once the 3D image no longer covers the window. |
 | `displayxr/window/per_monitor_dpi_aware` | on | Make the game per-monitor DPI aware at start, so the window lands on the 3D display at the right size on mixed-DPI desktops. |
 | `displayxr/rendering/mode_switch_seconds` | 0.18 | How long the stereo eases in or out on a 2D/3D switch. |
 | `displayxr/rendering/keep_2d_size` | on | On the plugin's own session, keep the main viewport at the window size in every display mode, so Controls keep their size (see [2D units](#2d-units)). Costs video memory: about 760 MiB more on an 8K display; turn it off on a GPU with little memory. |
@@ -830,7 +831,8 @@ few times, and checks that the render target follows. Along the way it reads
 the eye positions, requests an eye tracking mode, captures the atlas, checks
 the eased switch and `call_when_running()`, clicks a physics body through
 stereo picking, switches to the display rig and back, and draws a quad with
-the stereo image shader.
+the stereo image shader. At the end it stops DisplayXR, starts it again, and
+checks that the 3D eases in.
 Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start:
 
 ```bat
@@ -851,15 +853,56 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
 ## Limitations
 
 - Windows is the tested platform. Linux, macOS and Android build (OpenXR
-  module path) but are not tried on a 3D display yet. On Linux under X11 and on
-  macOS the 3D image shows in the game window; under Wayland and on Android the
-  runtime opens its own window.
+  module path) but are not tried on a 3D display yet. On Linux (X11 and
+  Wayland) and on macOS the 3D image shows in the game window; on Android the
+  runtime opens its own view.
 - On Android the runtime's own view covers the screen, and touches still reach
   the game. Split-screen and freeform windows need
   `XR_DXR_android_surface_binding` (a view of the game's own), which the
   plugin does not chain yet: the runtime's view cannot go into such a window,
   and the app crashes there. Android 12 and later can put any app in
   split-screen on a tablet, whatever the app declares.
+- Godot's default display driver runs a game on X11 (XWayland) when the
+  desktop offers both. A game runs on Wayland with `--display-driver wayland`,
+  with *Display > Display Server > Driver* set to `wayland` for Linux, or
+  where there is no X display.
+- Under Wayland the 3D image goes into a sub-surface of the game window
+  (`XR_DXR_wayland_surface_binding`, spec 2 or later). The plugin finds that
+  window with a Vulkan layer of its own, which it sets for Godot's Vulkan
+  instance once the OpenXR instance is made: through `VK_ADD_LAYER_PATH`, or
+  on a Vulkan loader older than 1.3.207 through `VK_LAYER_PATH` followed by
+  the loader's own folders (in front of a `VK_LAYER_PATH` already set). Its
+  manifest is in a folder under `$XDG_RUNTIME_DIR` (or `/tmp`), removed when
+  the session is created or the game quits. Not in the editor's Game tab,
+  where the game window sits inside the editor's: the runtime opens its own
+  window there.
+- A Wayland window cannot place itself. With `displayxr/window/move_to_display`
+  on (the default), the plugin asks the runtime's
+  `window-geometry@displayxr.org` GNOME Shell extension to move it to the 3D
+  display. Without the extension, or with two monitors of the 3D display's
+  pixel size, you move it yourself (in GNOME, Super+Shift+an arrow key). With
+  `displayxr/window/fullscreen_on_display` on (the default), it goes
+  fullscreen once it is there, and stays as it is on another monitor (and
+  with two monitors of that size: which one is the 3D display is not clear).
+  For
+  a window that is not fullscreen the runtime needs the window's position on
+  the panel, which under GNOME comes from the runtime's
+  `window-geometry@displayxr.org` shell extension; without it, play
+  fullscreen. `DXR_GODOT_NO_WAYLAND_WEAVE=1` turns the sub-surface off, and
+  the runtime opens its own window as before (the game window then stays as
+  it is).
+- Where the runtime opens its own window (Android, and Wayland with the
+  sub-surface off or a runtime without the extension), the display zone, the
+  depth cursor and, under Wayland, Local2D layers are placed in the game
+  window's pixels, not in that window's, and the render target is not fitted
+  to it. Under Wayland, keys typed while the runtime's window has the focus go
+  to the runtime (its keyboard device switches 2D/3D, for one), not to the
+  game: keep the game window focused. On X11 (`--display-driver x11`, XWayland in a
+  Wayland desktop) the 3D image goes into the game window.
+- On Linux the runtime offers Vulkan only (no `XR_KHR_opengl_enable`): with
+  the Compatibility renderer DisplayXR does not start and the game runs in 2D.
+  Use Forward+ or Mobile. The released Linux library needs glibc 2.34 or later
+  (Ubuntu 22.04, Debian 12).
 - On the OpenXR module path Godot renders both views in 2D too (the runtime
   shows the first). The plugin's own session renders one.
 - On the OpenXR module path, after `uninitialize()` Godot's own OpenXR session

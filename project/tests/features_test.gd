@@ -21,6 +21,17 @@ extends Node
 ##      Skipped, and said so, when the runtime reports both eyes at one point
 ##      (nobody in front of a tracked display): the cursor stays on the glass.
 ##
+## Where the runtime presents into a window of its own
+## (get_display_info().window is "runtime": on Android, and under Wayland when
+## the plugin could not bind the game window), the zone, the Local2D layer and
+## the cursor are placed in the game window's pixels (README, Limitations):
+## the zone's render size check and the cursor checks are skipped there, and
+## said so. Where the 3D image is in the game window, a 0 x 0 render size
+## fails. Under Wayland a game can move the mouse only while the pointer is
+## over its window, and Godot's warp is not guaranteed there: when the mouse
+## did not move, the cursor checks are skipped, and the log says whether the
+## pointer was over the window.
+##
 ## Exit code 0 = pass, 1 = a check failed, 2 = DisplayXR did not start.
 
 var wait_frames := 90
@@ -37,6 +48,7 @@ var zone_clicks := 0
 var shown_events := PackedStringArray()
 var cursor_at := Vector2()
 var cursor_skipped := false
+var pointer_inside := false # the pointer entered the game window (and did not leave)
 
 
 func _ready() -> void:
@@ -49,6 +61,8 @@ func _ready() -> void:
 		get_tree().quit(2)
 		return
 	xr.cursor_depth_shown_changed.connect(func(shown: bool) -> void: shown_events.append(str(shown)))
+	get_window().mouse_entered.connect(func() -> void: pointer_inside = true)
+	get_window().mouse_exited.connect(func() -> void: pointer_inside = false)
 	# The simulated display starts in 2D; the depth cursor lifts only in 3D.
 	xr.call_when_running(func() -> void: xr.request_display_mode(true))
 
@@ -83,10 +97,19 @@ func render_size() -> Vector2i:
 	return xr.get_display_info().get("render_size", Vector2i())
 
 
+# The runtime presents into a window of its own, not into the game window.
+func runtime_window() -> bool:
+	return xr.get_display_info().get("window", "game") == "runtime"
+
+
 func step_3d() -> void:
 	if not xr.is_display_3d():
 		failures.append("the display is not in 3D")
 	full_render_size = render_size()
+	if runtime_window():
+		print("FEATURES: the runtime shows the 3D image in a window of its own (", DisplayServer.get_name(), ")")
+	elif full_render_size.x <= 0 or full_render_size.y <= 0:
+		failures.append("render size %s with the 3D image in the game window" % full_render_size)
 	add_local_2d()
 
 
@@ -119,7 +142,9 @@ func step_zone() -> void:
 	print("FEATURES: zone ", zone_pixels, " px (", zone, " in viewport units), render ", zone_size, " (full ", full_render_size, ")")
 	# Godot's OpenXR module renders the zone's region of its swapchain; the
 	# plugin's own session keeps the window's render size.
-	if path == "openxr_module" and (zone_size.x >= full_render_size.x or zone_size.y >= full_render_size.y):
+	if runtime_window():
+		print("FEATURES: SKIPPED the zone's render size check: the runtime has its own window (", DisplayServer.get_name(), ")")
+	elif path == "openxr_module" and (zone_size.x >= full_render_size.x or zone_size.y >= full_render_size.y):
 		failures.append("render size %s is not smaller than the full %s with a zone" % [zone_size, full_render_size])
 	elif path != "openxr_module" and zone_size != full_render_size:
 		failures.append("render size %s with a zone, %s without" % [zone_size, full_render_size])
@@ -185,14 +210,31 @@ func step_cursor_check() -> void:
 	var state := xr.get_cursor_depth_state()
 	var rays := xr.get_cursor_depth_footprint_rays()
 	print("FEATURES: cursor state ", state, ", ", rays.size() / 2, " footprint rays, mouse mode ", Input.mouse_mode, ", shown events ", shown_events)
-	if state != DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED and eyes_coincide():
+	if state == DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED:
+		failures.append("the runtime does not support the depth cursor")
+		xr.set_cursor_depth_enabled(false)
+		return
+	if eyes_coincide():
 		cursor_skipped = true
 		print("FEATURES: SKIPPED the depth cursor checks: the runtime reports both eyes at one point ", xr.get_physical_eye_positions(), " (nobody in front of the display?)")
 		xr.set_cursor_depth_enabled(false)
 		return
-	if state == DisplayXRInterface.CURSOR_DEPTH_UNSUPPORTED:
-		failures.append("the runtime does not support the depth cursor")
-	elif state != DisplayXRInterface.CURSOR_DEPTH_LIFTED:
+	if runtime_window():
+		cursor_skipped = true
+		print("FEATURES: SKIPPED the depth cursor checks: the runtime has its own window (", DisplayServer.get_name(), ")")
+		xr.set_cursor_depth_enabled(false)
+		return
+	if DisplayServer.get_name() == "Wayland" and get_viewport().get_mouse_position().distance_to(cursor_at) > 2.0:
+		# Godot's Wayland warp needs the pointer over the window, and without
+		# the compositor's pointer warp protocol it is not guaranteed.
+		cursor_skipped = true
+		if pointer_inside:
+			print("FEATURES: SKIPPED the depth cursor checks: Godot's mouse warp did not land (the mouse is at ", get_viewport().get_mouse_position(), ", not ", cursor_at, ", with the pointer over the game window)")
+		else:
+			print("FEATURES: SKIPPED the depth cursor checks: the pointer is not over the game window (the mouse is at ", get_viewport().get_mouse_position(), ", not ", cursor_at, "; under Wayland a game moves it only over its window)")
+		xr.set_cursor_depth_enabled(false)
+		return
+	if state != DisplayXRInterface.CURSOR_DEPTH_LIFTED:
 		failures.append("cursor state %d, LIFTED (%d) expected over a body in front of the glass" % [state, DisplayXRInterface.CURSOR_DEPTH_LIFTED])
 	if rays.size() != 40:
 		failures.append("%d footprint ray values, 40 expected" % rays.size())
