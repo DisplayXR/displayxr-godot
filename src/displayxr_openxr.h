@@ -152,9 +152,14 @@ private:
 	void show_overlay();
 	void uncover_overlay();
 	// The child window shows covered since interface_started(), until Godot
-	// submits the first frame with an XR viewport in it.
+	// has submitted the first frames with an XR viewport in them.
 	bool overlay_covered = false;
-	bool xr_viewport_drawn = false; // since then
+	int covered_frames = 0; // of those
+	bool xr_viewport_drawn = false; // in this frame, with views
+	// Meanwhile the game window keeps its last 2D image.
+	bool game_window_held = false;
+	void hold_game_window();
+	void release_game_window();
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

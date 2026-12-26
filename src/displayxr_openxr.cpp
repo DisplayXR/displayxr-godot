@@ -7,12 +7,13 @@
 #include "dxr_platform.h"
 #include "dxr_wayland.h"
 
+#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/open_xrapi_extension.hpp>
-#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/time.hpp>
+#include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 
 #include <algorithm>
@@ -22,8 +23,23 @@ using namespace godot;
 
 namespace {
 
+// Frames submitted to the covered child window before it shows, so that the
+// runtime has presented a new one over the last frame from before the stop.
+// Elsewhere the child is hidden meanwhile, and a runtime may present nothing
+// to it.
+#ifdef _WIN32
+constexpr int COVERED_FRAMES = 2;
+#else
+constexpr int COVERED_FRAMES = 0;
+#endif
+
 uint64_t as_handle(const void *p_pointer) {
 	return (uint64_t)(uintptr_t)p_pointer;
+}
+
+Window *get_root_window() {
+	SceneTree *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+	return tree ? tree->get_root() : nullptr;
 }
 
 } // namespace
@@ -70,6 +86,7 @@ void DisplayXROpenXRExtension::interface_started() {
 		// render target): until then the game's 2D image stays.
 		overlay.show_covered();
 		overlay_covered = true;
+		covered_frames = 0;
 		xr_viewport_drawn = false;
 	} else {
 		show_overlay();
@@ -91,8 +108,37 @@ void DisplayXROpenXRExtension::uncover_overlay() {
 #endif
 }
 
+void DisplayXROpenXRExtension::hold_game_window() {
+#ifndef __ANDROID__
+	// Godot mirrors the left view into the game window, and not over all of it
+	// while a part of the render target is rendered (update_render_region()):
+	// the rest is black. In front of a child window that has no new frame yet,
+	// the mirror would flash up. Without a rect Godot presents no mirror, and
+	// the game window keeps its last 2D image.
+	Window *root = get_root_window();
+	if (game_window_held || !root || !root->is_using_xr()) {
+		return;
+	}
+	RenderingServer::get_singleton()->viewport_attach_to_screen(root->get_viewport_rid(), Rect2(), DisplayServer::MAIN_WINDOW_ID);
+	game_window_held = true;
+#endif
+}
+
+void DisplayXROpenXRExtension::release_game_window() {
+	if (!game_window_held) {
+		return;
+	}
+	game_window_held = false;
+	if (Window *root = get_root_window()) {
+		// Setting a content scale value (the same one) attaches the viewport
+		// to the window with its rect again.
+		root->set_content_scale_mode(root->get_content_scale_mode());
+	}
+}
+
 void DisplayXROpenXRExtension::interface_stopped() {
 	overlay_covered = false;
+	release_game_window();
 	features.stop_cursor();
 	frame_views.clear();
 	pending_events.clear();
@@ -521,10 +567,15 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 	// frame that drew the layers but never asked for them.
 	window_layers.release();
 	window_layers.begin_frame();
+	if (overlay_covered) {
+		hold_game_window(); // before Godot draws the viewports
+	}
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
-	xr_viewport_drawn = true;
+	// Without views (a start after this frame's _on_process()) Godot has only
+	// cleared it.
+	xr_viewport_drawn = frame_views.is_valid();
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
 	if (!can_draw_window_layers()) {
@@ -550,9 +601,10 @@ int32_t DisplayXROpenXRExtension::_get_composition_layer_count() {
 	// than once a frame; release() is then a no-op.
 	window_layers.release();
 	if (overlay_covered && xr_viewport_drawn) {
-		// Godot has just presented this frame, and from now on the game window
-		// holds the mirror of the left view (interface_stopped()).
-		uncover_overlay();
+		xr_viewport_drawn = false;
+		if (++covered_frames > COVERED_FRAMES) {
+			uncover_overlay();
+		}
 	}
 	return is_in_use() ? (int32_t)window_layers.get_count() : 0;
 }
@@ -648,6 +700,9 @@ bool DisplayXROpenXRExtension::_on_event_polled(const void *p_event) {
 }
 
 void DisplayXROpenXRExtension::_on_process() {
+	if (!overlay_covered) {
+		release_game_window(); // the child window shows over it
+	}
 #if defined(__linux__) && !defined(__ANDROID__)
 	overlay.dispatch_wayland();
 	if (wayland_watching) {
