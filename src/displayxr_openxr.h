@@ -156,6 +156,7 @@ private:
 	void hide_overlay_now();
 	void show_overlay();
 	void uncover_overlay();
+	void locate_frame(); // this frame's render region and views
 	// The child window shows covered since interface_started(), until Godot
 	// has submitted the first frames with an XR viewport in them.
 	bool overlay_covered = false;

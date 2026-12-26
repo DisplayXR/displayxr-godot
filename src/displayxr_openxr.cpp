@@ -565,11 +565,15 @@ void DisplayXROpenXRExtension::_on_pre_render() {
 	if (overlay_covered) {
 		hold_game_window(); // before Godot draws the viewports
 	}
+	if (is_in_use() && !frame_views.is_valid()) {
+		// Started after this frame's _on_process(): without views Godot would
+		// draw the frame, and the runtime show it, with a stand-in fov.
+		locate_frame();
+	}
 }
 
 void DisplayXROpenXRExtension::_on_post_draw_viewport(const RID &p_render_target) {
-	// Without views (a start after this frame's _on_process()) Godot has only
-	// cleared it.
+	// Without views (the locate failed) it holds no picture of the game's.
 	xr_viewport_drawn = frame_views.is_valid();
 	// Godot has drawn the window UI viewports before this one (child
 	// viewports first); copy them into their layers in this frame's commands.
@@ -735,6 +739,10 @@ void DisplayXROpenXRExtension::_on_process() {
 	}
 	session.poll_display_info();
 	DisplayXRInterface::place_window_on_display(session.get_display_info(), window_placed);
+	locate_frame();
+}
+
+void DisplayXROpenXRExtension::locate_frame() {
 	begin_features_frame();
 	update_render_region();
 
