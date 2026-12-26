@@ -99,6 +99,9 @@ public:
 	// Wayland: the refresh of the output the sub-surface is on, in mHz; 0 =
 	// not known yet.
 	uint32_t get_wayland_refresh() const;
+	// Wayland: how many outputs the sub-surface is on (0 = not known yet), and
+	// the pixel size of one of them (0 x 0 = not known yet).
+	int get_wayland_outputs(uint32_t &r_width, uint32_t &r_height) const;
 	// Wayland: takes the events on the sub-surface's own queue (every frame
 	// while a session runs, shown or not).
 	void dispatch_wayland();

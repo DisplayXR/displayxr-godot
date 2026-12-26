@@ -396,8 +396,12 @@ editor's Game tab (Godot starts it with `--wid`): it is not moved, and shows
 so no view is bound and the runtime opens its own window. On X11 Godot's screen positions are
 the desktop's physical pixels, so the screen is found by Godot's own screen
 rects. Under Wayland a window cannot place itself: with the 3D image in the
-game window, the window goes fullscreen where it is, and the log says how to
-move it to the 3D display.
+game window, the log says how to move the window to the 3D display, and it
+goes fullscreen once it is there (the sub-surface is on one output, of the
+panel's pixel size). It does not go fullscreen on another monitor: that one
+may have another shape, and the runtime, which learns of the window's new size
+from the compositor before its own swapchain has it, then draws outside its
+image and the GPU device is lost.
 On macOS the runtime's rect is in CoreGraphics points from the main display's
 top-left, while Godot's screen positions are scaled and start at the top-left
 of all screens, so the screen is the `NSScreen` whose `CGDisplayBounds` holds

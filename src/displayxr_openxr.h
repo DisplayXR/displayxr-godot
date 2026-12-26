@@ -110,6 +110,11 @@ public:
 #if defined(__linux__) && !defined(__ANDROID__)
 	// The Wayland sub-surface's last frame may still cover the game window.
 	bool wayland_covers_window() const { return overlay.wayland_covers_window(); }
+	// Under Wayland: whether the game window is on the 3D display, and on no
+	// other monitor (the one output the sub-surface is on has the panel's
+	// pixel size).
+	enum class WaylandPlace { UNKNOWN, ON_PANEL, ELSEWHERE };
+	WaylandPlace get_wayland_place(const dxr::DisplayInfo &p_info) const;
 #endif
 	// Events since the last call (the interface turns them into signals).
 	void take_events(std::vector<dxr::SessionEvent> &r_events);

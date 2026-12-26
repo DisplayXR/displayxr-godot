@@ -216,6 +216,8 @@ struct Output {
 	WlProxy *proxy = nullptr;
 	uint32_t name = 0; // the registry's
 	uint32_t refresh = 0; // mHz, the current mode's
+	uint32_t width = 0; // px, the current mode's
+	uint32_t height = 0;
 	bool entered = false; // the sub-surface is on it
 };
 
@@ -274,9 +276,17 @@ void add_listener(WlProxy *p_proxy, const L &p_listener, void *p_data = nullptr)
 }
 
 void output_geometry(void *, WlProxy *, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t) {}
-void output_mode(void *p_data, WlProxy *, uint32_t p_flags, int32_t, int32_t, int32_t p_refresh) {
-	if ((p_flags & WL_OUTPUT_MODE_CURRENT) && p_refresh > 0) {
-		static_cast<Output *>(p_data)->refresh = (uint32_t)p_refresh;
+void output_mode(void *p_data, WlProxy *, uint32_t p_flags, int32_t p_width, int32_t p_height, int32_t p_refresh) {
+	if (!(p_flags & WL_OUTPUT_MODE_CURRENT)) {
+		return;
+	}
+	Output *output = static_cast<Output *>(p_data);
+	if (p_refresh > 0) {
+		output->refresh = (uint32_t)p_refresh;
+	}
+	if (p_width > 0 && p_height > 0) {
+		output->width = (uint32_t)p_width;
+		output->height = (uint32_t)p_height;
 	}
 }
 void output_done(void *, WlProxy *) {}
@@ -314,6 +324,8 @@ void registry_global(void *, WlProxy *p_registry, uint32_t p_name, const char *p
 				output.proxy = bind_global(p_registry, p_name, core.output, std::min<uint32_t>(p_version, 2));
 				output.name = p_name;
 				output.refresh = 0;
+				output.width = 0;
+				output.height = 0;
 				if (output.proxy) {
 					add_listener(output.proxy, output_listener, &output);
 				}
@@ -662,6 +674,22 @@ uint32_t OverlayWindow::get_wayland_refresh() const {
 		}
 	}
 	return 0;
+}
+
+int OverlayWindow::get_wayland_outputs(uint32_t &r_width, uint32_t &r_height) const {
+	r_width = 0;
+	r_height = 0;
+	int count = 0;
+	if (wl_surface_) {
+		for (const Output &output : weave.outputs) {
+			if (output.proxy && output.entered) {
+				r_width = output.width;
+				r_height = output.height;
+				count++;
+			}
+		}
+	}
+	return count;
 }
 
 bool OverlayWindow::take_wayland_geometry(uint32_t &r_width, uint32_t &r_height) {

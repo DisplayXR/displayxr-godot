@@ -563,15 +563,53 @@ void DisplayXRInterface::rebuild_render_target(Viewport *p_viewport) {
 	rs->viewport_set_size(viewport, texture->get_width(), texture->get_height(), 1);
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// Under Wayland the window goes fullscreen once it is on the 3D display, not
+// where it is: elsewhere it serves no 3D, and a fullscreen window on another
+// monitor need not have the panel's shape, so for a few frames the runtime
+// would get a window whose size is no scale of the one it presents at. Set
+// when the runtime says where the panel is (each session), cleared once done.
+static bool wayland_fullscreen_pending = false;
+
+static void fullscreen_once_on_panel_wayland(const dxr::DisplayInfo &p_info) {
+	const DisplayXROpenXRExtension *ext = DisplayXROpenXRExtension::get_singleton();
+	if (!ext || !ext->shows_in_wayland_window()) {
+		wayland_fullscreen_pending = false;
+		return;
+	}
+	if (ext->get_wayland_place(p_info) != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
+		return;
+	}
+	wayland_fullscreen_pending = false;
+	DisplayServer *ds = DisplayServer::get_singleton();
+	const DisplayServer::WindowMode mode = ds->window_get_mode(0);
+	if (mode != DisplayServer::WINDOW_MODE_FULLSCREEN && mode != DisplayServer::WINDOW_MODE_EXCLUSIVE_FULLSCREEN) {
+		ds->window_set_mode(DisplayServer::WINDOW_MODE_FULLSCREEN, 0);
+		dxr::log_info("the window is on the 3D display: it goes fullscreen.");
+	}
+}
+#endif
+
 void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, Rect2i &r_placed) {
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 	// Acted on once per desktop position: when the runtime first knows it, and
 	// again if the panel moves (another monitor layout, a hotplug).
 	const Rect2i where(info.desktop_left, info.desktop_top, info.desktop_width, info.desktop_height);
-	if (!info.has_desktop_origin || where == r_placed) {
+	if (!info.has_desktop_origin) {
+		return;
+	}
+	if (where == r_placed) {
+#if defined(__linux__) && !defined(__ANDROID__)
+		if (wayland_fullscreen_pending) {
+			fullscreen_once_on_panel_wayland(info);
+		}
+#endif
 		return;
 	}
 	r_placed = where;
+#if defined(__linux__) && !defined(__ANDROID__)
+	wayland_fullscreen_pending = false;
+#endif
 	if (!get_setting_bool(SETTING_MOVE_TO_DISPLAY, true)) {
 		return;
 	}
@@ -609,9 +647,9 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 #else
 	// On X11 Godot's screen positions are the desktop's physical pixels, as
 	// the runtime's rect is. Wayland does not let a window place itself: the
-	// window goes fullscreen where it is, and the user moves it (in GNOME,
-	// Super+Shift+an arrow key moves a window to the next monitor, fullscreen
-	// or not). Fullscreen, the 3D image covers the panel 1:1.
+	// user moves it (in GNOME, Super+Shift+an arrow key moves a window to the
+	// next monitor), and it goes fullscreen once it is on the 3D display.
+	// Fullscreen, the 3D image covers the panel 1:1.
 	if (ds->get_name() != "X11") {
 		// Only when the 3D image is in the game window: else the runtime's own
 		// window shows it, and the game window stays as it is.
@@ -619,12 +657,18 @@ void DisplayXRInterface::place_window_on_display(const dxr::DisplayInfo &info, R
 		if (!ext || !ext->shows_in_wayland_window()) {
 			return;
 		}
-		dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display (in GNOME: Super+Shift+an arrow key).");
-		if (get_setting_bool(SETTING_FULLSCREEN, true)) {
-			const DisplayServer::WindowMode mode = ds->window_get_mode(0);
-			if (mode != DisplayServer::WINDOW_MODE_FULLSCREEN && mode != DisplayServer::WINDOW_MODE_EXCLUSIVE_FULLSCREEN) {
-				ds->window_set_mode(DisplayServer::WINDOW_MODE_FULLSCREEN, 0);
-			}
+		const DisplayXROpenXRExtension::WaylandPlace place = ext->get_wayland_place(info);
+		if (place == DisplayXROpenXRExtension::WaylandPlace::UNKNOWN) {
+			r_placed = dxr::WINDOW_NOT_PLACED; // asked again next frame
+			return;
+		}
+		wayland_fullscreen_pending = get_setting_bool(SETTING_FULLSCREEN, true);
+		if (place != DisplayXROpenXRExtension::WaylandPlace::ON_PANEL) {
+			dxr::log_info("on ", ds->get_name(), " a window cannot place itself; move the window to the 3D display (in GNOME: Super+Shift+an arrow key)",
+					wayland_fullscreen_pending ? ", where it goes fullscreen." : ".");
+		}
+		if (wayland_fullscreen_pending) {
+			fullscreen_once_on_panel_wayland(info);
 		}
 		return;
 	}

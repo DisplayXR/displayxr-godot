@@ -876,11 +876,10 @@ The plugin logs to Godot's output with a `DisplayXR:` prefix.
   the session is created or the game quits. Not in the editor's Game tab,
   where the game window sits inside the editor's: the runtime opens its own
   window there.
-- A Wayland window cannot place itself. With
-  `displayxr/window/move_to_display` and
-  `displayxr/window/fullscreen_on_display` on (the defaults), once the runtime
-  knows where the 3D display is, the game window goes fullscreen where it is,
-  and you move it to the 3D display (in GNOME, Super+Shift+an arrow key). For
+- A Wayland window cannot place itself: you move it to the 3D display (in
+  GNOME, Super+Shift+an arrow key). With `displayxr/window/move_to_display`
+  and `displayxr/window/fullscreen_on_display` on (the defaults), it goes
+  fullscreen once it is there, and stays as it is on another monitor. For
   a window that is not fullscreen the runtime needs the window's position on
   the panel, which under GNOME comes from the runtime's
   `window-geometry@displayxr.org` shell extension; without it, play

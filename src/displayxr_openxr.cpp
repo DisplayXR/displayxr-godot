@@ -786,6 +786,16 @@ void DisplayXROpenXRExtension::update_render_region() {
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
+DisplayXROpenXRExtension::WaylandPlace DisplayXROpenXRExtension::get_wayland_place(const dxr::DisplayInfo &p_info) const {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	const int outputs = overlay.get_wayland_outputs(width, height);
+	if (outputs == 0 || width == 0 || height == 0 || p_info.pixel_width == 0 || p_info.pixel_height == 0) {
+		return WaylandPlace::UNKNOWN;
+	}
+	return outputs == 1 && width == p_info.pixel_width && height == p_info.pixel_height ? WaylandPlace::ON_PANEL : WaylandPlace::ELSEWHERE;
+}
+
 void DisplayXROpenXRExtension::update_wayland_geometry() {
 	if (!overlay.is_wayland() || !set_wayland_geometry || wayland_geometry_failed) {
 		return;
