@@ -115,6 +115,17 @@ RECT overlay_rect(HWND p_parent) {
 	return client;
 }
 
+// The runtime decides whether anybody sees the window (it drops the lens and
+// stops presenting when nobody does) on the window events of top-level
+// windows, and otherwise twice a second. A child's show or hide is not one of
+// them, so its top-level window reports it. Without that the lens and the
+// picture follow up to 0.5 s late.
+void announce_child(HWND p_child) {
+	if (HWND root = GetAncestor(p_child, GA_ROOT)) {
+		NotifyWinEvent(EVENT_OBJECT_SHOW, root, OBJID_WINDOW, CHILDID_SELF);
+	}
+}
+
 } // namespace
 
 bool OverlayWindow::create(void *p_parent_hwnd) {
@@ -125,7 +136,7 @@ bool OverlayWindow::create(void *p_parent_hwnd) {
 	const RECT rc = overlay_rect((HWND)p_parent_hwnd);
 	const int w = rc.right - rc.left;
 	const int h = rc.bottom - rc.top;
-	HWND child = CreateWindowExW(0, OVERLAY_CLASS, L"DisplayXR", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+	HWND child = CreateWindowExW(0, OVERLAY_CLASS, L"DisplayXR", WS_CHILD | WS_CLIPSIBLINGS,
 			rc.left, rc.top, w, h, (HWND)p_parent_hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
 	if (!child) {
 		log_error("could not create the overlay window (error ", (int64_t)GetLastError(), ")");
@@ -148,13 +159,32 @@ bool OverlayWindow::create_in_game_window() {
 
 void OverlayWindow::show() {
 	if (window) {
+		uncover();
 		ShowWindow((HWND)window, SW_SHOWNA);
+		announce_child((HWND)window);
+	}
+}
+
+bool OverlayWindow::show_covered() {
+	if (!window) {
+		return false;
+	}
+	SetWindowRgn((HWND)window, CreateRectRgn(0, 0, 0, 0), FALSE); // takes the region
+	ShowWindow((HWND)window, SW_SHOWNA);
+	announce_child((HWND)window);
+	return true;
+}
+
+void OverlayWindow::uncover() {
+	if (window) {
+		SetWindowRgn((HWND)window, nullptr, TRUE);
 	}
 }
 
 void OverlayWindow::hide() {
 	if (window) {
 		ShowWindow((HWND)window, SW_HIDE);
+		announce_child((HWND)window);
 	}
 }
 

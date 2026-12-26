@@ -69,6 +69,7 @@ public:
 	uint64_t _set_view_locate_info_and_get_next_pointer(void *p_next_pointer) override;
 	uint64_t _set_projection_layer_and_get_next_pointer(void *p_next_pointer) override;
 	void _on_state_stopping() override;
+	void _on_state_loss_pending() override;
 	bool _on_event_polled(const void *p_event) override;
 	TypedArray<Projection> _get_camera_projections(const StringName &p_tracker_name, double p_aspect, double p_z_near, double p_z_far) override;
 	TypedArray<Transform3D> _get_camera_offsets(const StringName &p_tracker_name) override;
@@ -109,6 +110,9 @@ protected:
 private:
 	// features.begin_frame() once a frame, from whichever hook runs first.
 	void begin_features_frame();
+	void locate_frame(); // this frame's render region and views
+	void locate_late(); // the same, when the camera asks in the frame DisplayXR started in
+	bool located_late = false;
 	uint64_t features_frame = UINT64_MAX;
 
 	static DisplayXROpenXRExtension *singleton;
@@ -138,6 +142,16 @@ private:
 	static constexpr int OVERLAY_HIDE_FRAMES = 2;
 	int overlay_hide_frames = 0;
 	void hide_overlay_now();
+	// The child window shows covered since interface_started(), until Godot
+	// has submitted the first frames with an XR viewport in them.
+	bool overlay_covered = false;
+	bool covered_child_shown = false; // show_covered(): the runtime presents into it meanwhile
+	int covered_frames = 0; // of those, still to come before the last one
+	bool xr_viewport_drawn = false; // in this frame, with views Godot submits too
+	// Meanwhile the game window keeps its last 2D image.
+	bool game_window_held = false;
+	void hold_game_window();
+	void release_game_window();
 #if defined(_WIN32)
 	XrWin32WindowBindingCreateInfoDXR window_binding = {};
 #elif defined(__linux__) && !defined(__ANDROID__)

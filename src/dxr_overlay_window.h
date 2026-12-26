@@ -43,10 +43,23 @@ public:
 
 	// Shows the child window while a session presents into it, and hides it
 	// otherwise, so the game's own image shows when no session runs. A child
-	// window is made shown on Windows and macOS, hidden on X11; the OpenXR
+	// window is made hidden on Windows and X11, shown on macOS; the OpenXR
 	// module path hides it until the session exists.
 	void show();
 	void hide();
+
+	// For a start over the game's own image: that image stays until
+	// uncover(), as the child window is empty then, or holds the last frame
+	// from before it was hidden. On Windows and X11 the child window counts as
+	// shown meanwhile, so the runtime presents into it and turns the lens on;
+	// show_covered() then returns true. Elsewhere it stays hidden.
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+	bool show_covered();
+	void uncover();
+#else
+	bool show_covered() { return false; }
+	void uncover() { show(); }
+#endif
 
 	void destroy();
 
@@ -69,6 +82,7 @@ private:
 	void *display = nullptr; // X11: the plugin's own Xlib connection
 	[[maybe_unused]] uint32_t width = 0; // X11: the child's size, to skip resizes that change nothing
 	[[maybe_unused]] uint32_t height = 0;
+	[[maybe_unused]] bool covered = false; // X11: mapped with an empty shape
 };
 
 } // namespace dxr
